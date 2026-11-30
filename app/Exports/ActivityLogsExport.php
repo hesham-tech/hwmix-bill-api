@@ -37,15 +37,9 @@ class ActivityLogsExport implements FromCollection, WithHeadings, WithMapping, W
 
     public function map($activity): array
     {
-        return [
-            $activity->id,
-            $activity->user?->name ?? 'النظام',
-            $activity->action,
-            $activity->description,
-            $activity->subject_type ? class_basename($activity->subject_type) : '-',
-            $activity->created_at->format('Y-m-d H:i:s'),
-            $activity->ip_address ?? '-',
-        ];
+        $data = (new \App\Http\Resources\ActivityLogResource($activity))->resolve(request());
+        return [$data['id'], $data['user']['name'] ?? 'النظام', $data['action'], $data['description'],
+            $data['model'] ? class_basename($data['model']) : '-', $data['created_at'], $data['ip_address'] ?? '-'];
     }
 
     public function styles(Worksheet $sheet)

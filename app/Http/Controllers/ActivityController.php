@@ -1,213 +1,113 @@
 <?php
-
 namespace App\Http\Controllers;
 
-use App\Models\ActivityLog;
-use Illuminate\Http\Request;
-use Illuminate\Http\JsonResponse;
+use App\Http\Resources\ActivityLogResource;
+use App\Services\ActivityLogReader;
+use Illuminate\Http\{JsonResponse, Request};
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Database\Eloquent\Relations\Relation;
 
+/** يقرأ سجلات النشاط من استعلام مفوض واحد ويحافظ على عقد الترقيم والكيان القديم. */
 class ActivityController extends Controller
 {
-    /**
-     * @group 07. الإدارة وسجلات النظام
-     * 
-     * استعراض سجلات النشاط (Activity Log)
-     * 
-     * تتبع عمليات الإنشاء والتعديل والحذف التي يقوم بها المستخدمون على النماذج المختلفة في النظام.
-     * 
-     * @queryParam user_id integer فلترة حسب المستخدم.
-     * @queryParam subject_type string نوع النموذج (مثل Product, Invoice).
-     * @queryParam action string نوع العملية (created, updated, deleted).
-     * @queryParam date_from date تاريخ البداية.
-     */
+    public function __construct(private ActivityLogReader $reader) {}
+
+    private function validateFilters(Request $request, array $extra = []): ?JsonResponse
+    {
+        $validator = Validator::make($request->all(), array_merge([
+            'user_id' => 'nullable|integer|min:1', 'subject_type' => 'nullable|string|max:255',
+            'subject_id' => 'nullable|integer|min:1', 'action' => 'nullable|string|max:50',
+            'date_from' => 'nullable|date', 'date_to' => 'nullable|date|after_or_equal:date_from',
+            'created_at_from' => 'nullable|date', 'created_at_to' => 'nullable|date|after_or_equal:created_at_from',
+            'page' => 'nullable|integer|min:1', 'per_page' => 'nullable|integer|min:1|max:100',
+            'search' => 'nullable|string|max:500', 'sort_by' => 'nullable|in:id,created_at,action,model,user_id',
+            'sort_order' => 'nullable|in:asc,desc',
+        ], $extra));
+        return $validator->fails() ? new JsonResponse(['status' => false, 'message' => 'فلاتر السجل غير صالحة.', 'errors' => $validator->errors()], 422) : null;
+    }
+
     public function index(Request $request): JsonResponse
     {
-        $request->validate([
-            'user_id' => 'nullable|exists:users,id',
-            'subject_type' => 'nullable|string',
-            'subject_id' => 'nullable|integer',
-            'action' => 'nullable|string',
-            'date_from' => 'nullable|date',
-            'date_to' => 'nullable|date|after_or_equal:date_from',
-            'per_page' => 'nullable|integer|min:10|max:100',
-            'search' => 'nullable|string',
-        ]);
-
-        $query = ActivityLog::query()->with(['user.image', 'company']);
-
-        // Apply filters
-        if ($request->filled('user_id')) {
-            $query->where('user_id', $request->user_id);
+        if ($error = $this->validateFilters($request)) return $error;
+        $query = $this->reader->query($request);
+        if ($request->filled('user_id')) $this->filterActor($query, $request->integer('user_id'));
+        if ($request->filled('action')) $query->where('activity_logs.action', $request->input('action'));
+        if ($request->filled('subject_type')) $query->whereIn('activity_logs.model', $this->types($request->input('subject_type')));
+        if ($request->filled('subject_id')) $query->where('activity_logs.row_id', $request->integer('subject_id'));
+        foreach (['date_from' => '>=', 'date_to' => '<='] as $field => $operator) {
+            $alias = $field === 'date_from' ? 'created_at_from' : 'created_at_to';
+            if ($value = $request->input($field, $request->input($alias))) $query->whereDate('activity_logs.created_at', $operator, $value);
         }
-
-        if ($request->filled('subject_type')) {
-            $query->where('subject_type', $request->subject_type);
-        }
-
-        if ($request->filled('subject_id')) {
-            $query->where('subject_id', $request->subject_id);
-        }
-
-        if ($request->filled('action')) {
-            $query->where('action', $request->action);
-        }
-
-        if ($request->filled('date_from')) {
-            $query->whereDate('created_at', '>=', $request->date_from);
-        }
-
-        if ($request->filled('date_to')) {
-            $query->whereDate('created_at', '<=', $request->date_to);
-        }
-
         if ($request->filled('search')) {
-            $query->where(function ($q) use ($request) {
-                $q->where('description', 'LIKE', "%{$request->search}%")
-                    ->orWhere('ip_address', 'LIKE', "%{$request->search}%")
-                    ->orWhere('action', 'LIKE', "%{$request->search}%");
-            });
+            $term = '%'.$request->input('search').'%';
+            $query->where(fn ($q) => $q->where('activity_logs.description', 'LIKE', $term)
+                ->orWhere('activity_logs.ip_address', 'LIKE', $term)->orWhere('activity_logs.action', 'LIKE', $term));
         }
-
-        // Sort by latest
-        $query->latest();
-
-        $activities = $query->paginate($request->input('per_page', 50));
-
-        return api_success($activities, 'تم جلب سجلات النشاط بنجاح.');
+        $query->orderBy('activity_logs.'.$request->input('sort_by', 'created_at'), $request->input('sort_order', 'desc'));
+        return api_success(ActivityLogResource::collection($query->paginate($request->integer('per_page', 50))), 'تم جلب سجلات النشاط بنجاح.');
     }
 
-    /**
-     * @group 07. الإدارة وسجلات النظام
-     * 
-     * عرض تفاصيل سجل نشاط
-     * 
-     * @urlParam id required معرف السجل. Example: 1
-     */
-    public function show($id): JsonResponse
+    public function show(Request $request, $id): JsonResponse
     {
-        $activity = ActivityLog::with(['user.image', 'company', 'subject'])->findOrFail($id);
-
-        return api_success($activity, 'تم جلب تفاصيل السجل بنجاح.');
+        $activity = $this->reader->query($request)->where('activity_logs.id', $id)->first();
+        if (!$activity) return new JsonResponse(['status' => false, 'message' => 'السجل غير متاح.'], 404);
+        return api_success(new ActivityLogResource($activity), 'تم جلب تفاصيل السجل بنجاح.');
     }
 
-    /**
-     * Get activities for a specific subject
-     */
     public function forSubject(Request $request): JsonResponse
     {
-        $request->validate([
-            'subject_type' => 'required|string',
-            'subject_id' => 'required|integer',
-        ]);
-
-        $activities = ActivityLog::query()
-            ->with(['user', 'company'])
-            ->where('subject_type', $request->subject_type)
-            ->where('subject_id', $request->subject_id)
-            ->latest()
-            ->paginate(50);
-
-        return api_success($activities, 'تم جلب سجلات النشاط لهذا العنصر بنجاح.');
+        if ($error = $this->validateFilters($request, ['subject_type' => 'required|string|max:255', 'subject_id' => 'required|integer|min:1'])) return $error;
+        $rows = $this->reader->query($request)->whereIn('activity_logs.model', $this->types($request->input('subject_type')))
+            ->where('activity_logs.row_id', $request->integer('subject_id'))->orderByDesc('activity_logs.created_at')->paginate($request->integer('per_page', 50));
+        return api_success(ActivityLogResource::collection($rows), 'تم جلب سجلات النشاط لهذا العنصر.');
     }
 
-    /**
-     * Get user activity
-     */
     public function userActivity($userId, Request $request): JsonResponse
     {
-        $activities = ActivityLog::query()
-            ->with(['company', 'subject'])
-            ->where('user_id', $userId)
-            ->latest()
-            ->paginate($request->input('per_page', 50));
-
-        return api_success($activities, 'تم جلب سجلات نشاط المستخدم بنجاح.');
+        if ($error = $this->validateFilters($request)) return $error;
+        $rows = $this->filterActor($this->reader->query($request), $userId)
+            ->orderByDesc('activity_logs.created_at')->paginate($request->integer('per_page', 50));
+        return api_success(ActivityLogResource::collection($rows), 'تم جلب سجلات نشاط المستخدم.');
     }
 
-    /**
-     * @group 07. الإدارة وسجلات النظام
-     * 
-     * سجلات نشاط فاتورة محددة
-     * 
-     * @urlParam invoiceId required معرف الفاتورة. Example: 1
-     */
-    public function invoiceActivities($invoiceId): JsonResponse
+    public function invoiceActivities($invoiceId, Request $request): JsonResponse
     {
-        $activities = ActivityLog::query()
-            ->with(['user', 'company'])
-            ->where('subject_type', 'App\\Models\\Invoice')
-            ->where('subject_id', $invoiceId)
-            ->latest()
-            ->get();
-
-        return api_success($activities, 'تم جلب سجلات نشاط الفاتورة بنجاح.');
+        // Both checked-in Invoice models use the invoices table; support their two persisted class names.
+        $rows = $this->reader->query($request)->whereIn('activity_logs.model', array_unique(array_merge(
+            $this->types('App\\Models\\Invoice'), $this->types('Modules\\Sales\\Models\\Invoice'))))
+            ->where('activity_logs.row_id', $invoiceId)->orderByDesc('activity_logs.created_at')->get();
+        return api_success(ActivityLogResource::collection($rows), 'تم جلب سجلات نشاط الفاتورة.');
     }
 
-    /**
-     * @group 07. الإدارة وسجلات النظام
-     * 
-     * تصدير سجلات النشاط
-     * 
-     * @bodyParam date_from date required تاريخ البداية.
-     * @bodyParam date_to date required تاريخ النهاية.
-     * @bodyParam format string تنسيق الملف (csv, excel). Example: excel
-     */
     public function export(Request $request)
     {
-        $request->validate([
-            'date_from' => 'required|date',
-            'date_to' => 'required|date|after_or_equal:date_from',
-            'format' => 'nullable|in:csv,excel',
-        ]);
-
-        $activities = ActivityLog::query()
-            ->with(['user', 'company'])
-            ->whereBetween('created_at', [$request->date_from, $request->date_to])
-            ->get();
-
-        $format = $request->input('format', 'csv');
-
-        if ($format === 'excel') {
-            return \Maatwebsite\Excel\Facades\Excel::download(
-                new \App\Exports\ActivityLogsExport($activities),
-                'activity_logs.xlsx'
-            );
+        if ($error = $this->validateFilters($request, ['date_from' => 'required|date', 'date_to' => 'required|date|after_or_equal:date_from', 'format' => 'nullable|in:csv,excel'])) return $error;
+        $rows = $this->reader->query($request)->whereBetween('activity_logs.created_at', [$request->input('date_from'), $request->input('date_to')])->get();
+        if ($request->input('format', 'csv') === 'excel') {
+            return \Maatwebsite\Excel\Facades\Excel::download(new \App\Exports\ActivityLogsExport($rows), 'activity_logs.xlsx');
         }
-
-        return $this->exportCSV($activities);
+        return response()->stream(function () use ($rows, $request) {
+            $file = fopen('php://output', 'w');
+            fputcsv($file, ['ID', 'User', 'Action', 'Description', 'Subject', 'Date']);
+            foreach ($rows as $row) {
+                $data = (new ActivityLogResource($row))->resolve($request);
+                fputcsv($file, [$data['id'], $data['user']['name'] ?? 'System', $data['action'], $data['description'],
+                    $data['model'] ? class_basename($data['model']).' #'.$data['row_id'] : '-', $data['created_at']]);
+            }
+            fclose($file);
+        }, 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="activity_logs.csv"', 'Cache-Control' => 'private, no-store']);
     }
 
-    /**
-     * Export to CSV
-     */
-    private function exportCSV($activities)
+    private function filterActor($query, $id)
     {
-        $headers = [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="activity_logs.csv"',
-        ];
+        return $query->where(fn ($q) => $q->where('activity_logs.user_id', $id)
+            ->orWhere(fn ($q) => $q->whereNull('activity_logs.user_id')->where('activity_logs.created_by', $id)));
+    }
 
-        $callback = function () use ($activities) {
-            $file = fopen('php://output', 'w');
-
-            // Headers
-            fputcsv($file, ['ID', 'User', 'Action', 'Description', 'Subject', 'Date']);
-
-            // Data
-            foreach ($activities as $activity) {
-                fputcsv($file, [
-                    $activity->id,
-                    $activity->user?->name ?? 'System',
-                    $activity->action,
-                    $activity->description,
-                    $activity->subject_type ? class_basename($activity->subject_type) . ' #' . $activity->subject_id : '-',
-                    $activity->created_at->format('Y-m-d H:i:s'),
-                ]);
-            }
-
-            fclose($file);
-        };
-
-        return response()->stream($callback, 200, $headers);
+    private function types(string $type): array
+    {
+        $map = Relation::morphMap();
+        $class = $map[$type] ?? $type;
+        return array_values(array_unique(array_merge([$type, $class], array_keys($map, $class, true))));
     }
 }

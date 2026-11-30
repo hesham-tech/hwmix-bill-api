@@ -123,7 +123,7 @@ Route::middleware(['auth:sanctum', 'scope_company', 'branch_context', 'throttle:
     });
 
     // ================== Activity Logs (Audit Trail) ==================
-    Route::prefix('activity-logs')->group(function () {
+    Route::prefix('activity-logs')->middleware(['auth:sanctum', \App\Http\Middleware\EnsureActivityLogAccess::class])->group(function () {
         Route::get('/', [\App\Http\Controllers\ActivityController::class, 'index']);
         Route::get('/{id}', [\App\Http\Controllers\ActivityController::class, 'show']);
         Route::get('/subject/logs', [\App\Http\Controllers\ActivityController::class, 'forSubject']);
@@ -223,7 +223,7 @@ Route::middleware(['auth:sanctum', 'scope_company', 'branch_context', 'throttle:
     // Logs Controller
     Route::controller(LogController::class)
         ->group(function () {
-            Route::get('logs', 'index');
+            Route::get('logs', 'index')->middleware(['auth:sanctum', \App\Http\Middleware\EnsureActivityLogAccess::class]);
             Route::post('logs/{log}/undo', 'undo');
         });
 

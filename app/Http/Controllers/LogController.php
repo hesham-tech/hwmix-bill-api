@@ -29,59 +29,7 @@ class LogController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        try {
-            /** @var \App\Models\User $authUser */
-            $authUser = Auth::user();
-
-            if (!$authUser) {
-                return api_unauthorized('يتطلب المصادقة.');
-            }
-
-            $query = ActivityLog::query();
-            $companyId = $authUser->active_company_id ?? null; // معرف الشركة النشطة للمستخدم
-
-            // تطبيق فلترة الصلاحيات باستخدام الـ Scopes المخصصة
-            if ($authUser->hasPermissionTo(perm_key('admin.super'))) {
-                // المسؤول العام يرى جميع سجلات النشاطات (لا توجد قيود إضافية على الاستعلام)
-            } elseif ($authUser->hasAnyPermission([perm_key('activity_logs.view_all'), perm_key('admin.company')])) {
-                // يرى جميع سجلات النشاطات الخاصة بالشركة النشطة
-                $query->whereCompanyIsCurrent();
-            } elseif ($authUser->hasPermissionTo(perm_key('activity_logs.view_children'))) {
-                // يرى سجلات النشاطات التي أنشأها المستخدم أو أحد التابعين له
-                // يفترض أن هذا الـ Scope يتضمن فلترة الشركة إذا لزم الأمر
-                $query->whereCompanyIsCurrent()->whereCreatedByUserOrChildren();
-            } elseif ($authUser->hasPermissionTo(perm_key('activity_logs.view_self'))) {
-                // يرى سجلات النشاطات الخاصة بالمستخدم فقط
-                // يفترض أن هذا الـ Scope يتضمن فلترة الشركة إذا لزم الأمر
-                $query->whereCompanyIsCurrent()->whereCreatedByUser();
-            } else {
-                return api_forbidden('ليس لديك صلاحية لعرض سجلات النشاطات.');
-            }
-
-            // فلاتر الطلب الإضافية
-            if (!empty($request->get('created_at_from'))) {
-                $query->where('created_at', '>=', $request->get('created_at_from') . ' 00:00:00');
-            }
-
-            if (!empty($request->get('created_at_to'))) {
-                $query->where('created_at', '<=', $request->get('created_at_to') . ' 23:59:59');
-            }
-
-            // تحديد عدد العناصر في الصفحة والفرز
-            $perPage = max(1, (int) $request->get('per_page', 10));
-            $sortField = $request->get('sort_by', 'id');
-            $sortOrder = $request->get('sort_order', 'desc');
-
-            $logs = $query->orderBy($sortField, $sortOrder)->paginate($perPage);
-
-            if ($logs->isEmpty()) {
-                return api_success([], 'لم يتم العثور على سجلات نشاطات.');
-            } else {
-                return api_success(LogResource::collection($logs), 'تم جلب سجلات النشاطات بنجاح.');
-            }
-        } catch (Throwable $e) {
-            return api_exception($e);
-        }
+        return app(ActivityController::class)->index($request);
     }
 
     /**

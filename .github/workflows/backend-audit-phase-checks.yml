@@ -14,6 +14,14 @@ on:
       - 'tests/Unit/**'
       - 'Modules/ExportImport/**'
       - 'Modules/AiPlatform/**'
+      - 'app/Http/Controllers/ActivityController.php'
+      - 'app/Http/Controllers/LogController.php'
+      - 'app/Http/Middleware/EnsureActivityLogAccess.php'
+      - 'app/Http/Resources/ActivityLogResource.php'
+      - 'app/Services/ActivityLogReader.php'
+      - 'app/Policies/ActivityLogPolicy.php'
+      - 'app/Support/ActivityLogData.php'
+      - 'app/Exports/ActivityLogsExport.php'
       - 'app/Http/Controllers/Api/BackupController.php'
       - 'app/Http/Middleware/EnsureSystemBackupAdministrator.php'
       - 'app/Policies/SystemBackupPolicy.php'
@@ -71,6 +79,7 @@ jobs:
           tests/Unit/ExportDownloadAuthorizationTest.php
           tests/Unit/SystemBackupAuthorizationTest.php
           tests/Unit/AiAdministrationAuthorizationTest.php
+          tests/Unit/ActivityLogAuthorizationTest.php
 
       - name: Check staging deployment scripts
         run: |
