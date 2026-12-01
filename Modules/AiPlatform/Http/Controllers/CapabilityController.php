@@ -7,15 +7,32 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Modules\AiPlatform\Facades\AI;
+use Modules\AiPlatform\Services\TextGenerationAccess;
 
 /**
  * دالة تنفيذ القدرات المباشرة للذكاء الاصطناعي مع تتبع مساري دقيق عبر Logs
  */
 class CapabilityController extends Controller
 {
-    public function run(Request $request, string $capability): JsonResponse
+    public function textGenerationStatus(Request $request, TextGenerationAccess $access): JsonResponse
     {
-        $companyId = $request->get('company_id', 1);
+        $enabled = $access->enabled($access->company($request));
+        return response()->json(['success' => true, 'data' => [
+            'enabled' => $enabled,
+            'message' => $enabled ? null : 'توليد النصوص بالذكاء الاصطناعي غير متاح في باقة شركتك الحالية.',
+        ]]);
+    }
+
+    public function run(Request $request, string $capability, TextGenerationAccess $access): JsonResponse
+    {
+        $companyId = $access->company($request);
+        if ($capability === 'text.generate' && !$access->enabled($companyId)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'SUBSCRIPTION_FEATURE_UNAVAILABLE',
+                'message' => 'توليد النصوص بالذكاء الاصطناعي غير متاح في باقة شركتك الحالية.',
+            ], 403);
+        }
         $promptKey = $request->input('prompt_key', '');
         $variables = $request->input('variables', []);
 

@@ -8,6 +8,9 @@ Route::prefix(config('ai-platform.api.prefix', 'api/v1/ai'))
     ->name('ai.')
     ->group(function () {
 
+        Route::get('text-generation/status', [\Modules\AiPlatform\Http\Controllers\CapabilityController::class, 'textGenerationStatus'])
+            ->name('text-generation.status');
+
         // Direct Capability
         Route::post('capability/{capability}', [\Modules\AiPlatform\Http\Controllers\CapabilityController::class, 'run'])
             ->name('capability.run');
