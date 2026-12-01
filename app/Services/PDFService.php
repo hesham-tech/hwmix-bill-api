@@ -16,7 +16,7 @@ class PDFService
      * @param Invoice $invoice
      * @return \Illuminate\Http\Response
      */
-    public function generateInvoicePDF(Invoice $invoice)
+    public function generateInvoicePDF(Invoice|\Modules\Sales\Models\Invoice $invoice)
     {
         // Load relationships
         $invoice->load(['items.product', 'items.variant', 'customer', 'company', 'invoiceType', 'payments']);
@@ -84,7 +84,7 @@ class PDFService
     /**
      * Prepare formal financial data for Invoice PDF
      */
-    private function prepareFinancialsForInvoice(Invoice $invoice): array
+    private function prepareFinancialsForInvoice(Invoice|\Modules\Sales\Models\Invoice $invoice): array
     {
         return [
             'gross_amount' => number_format($invoice->gross_amount, 2),

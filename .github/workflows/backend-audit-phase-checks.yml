@@ -18,6 +18,10 @@ on:
       - 'app/Http/Controllers/LogController.php'
       - 'app/Http/Middleware/EnsureActivityLogAccess.php'
       - 'app/Http/Resources/ActivityLogResource.php'
+      - 'Modules/Sales/Http/Controllers/InvoiceController.php'
+      - 'app/Http/Controllers/InvoiceController.php'
+      - 'app/Services/InvoiceReadAccess.php'
+      - 'app/Services/PDFService.php'
       - 'app/Services/ActivityLogReader.php'
       - 'app/Policies/ActivityLogPolicy.php'
       - 'app/Support/ActivityLogData.php'
@@ -80,6 +84,7 @@ jobs:
           tests/Unit/SystemBackupAuthorizationTest.php
           tests/Unit/AiAdministrationAuthorizationTest.php
           tests/Unit/ActivityLogAuthorizationTest.php
+          tests/Unit/InvoiceReadAuthorizationTest.php
 
       - name: Check staging deployment scripts
         run: |

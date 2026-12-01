@@ -31,11 +31,12 @@ class InvoiceController extends Controller
      */
     public function downloadPDF($id)
     {
+        $invoice = app(\App\Services\InvoiceReadAccess::class)->find(Invoice::class, $id);
+        if ($invoice instanceof JsonResponse) return $invoice;
         try {
-            $invoice = Invoice::with(['items.product', 'items.variant', 'customer', 'company', 'invoiceType', 'payments'])
-                ->findOrFail($id);
-
-            return app(PDFService::class)->generateInvoicePDF($invoice);
+            $response = app(PDFService::class)->generateInvoicePDF($invoice);
+            $response->headers->set('Cache-Control', 'private, no-store');
+            return $response;
         } catch (\Exception $e) {
             Log::error('Failed to generate invoice PDF: ' . $e->getMessage());
             return response()->json(['error' => 'فشل في إنشاء PDF'], 500);
@@ -51,9 +52,10 @@ class InvoiceController extends Controller
      */
     public function getInvoiceForPDF($id)
     {
+        $invoice = app(\App\Services\InvoiceReadAccess::class)->find(Invoice::class, $id);
+        if ($invoice instanceof JsonResponse) return $invoice;
         try {
-            $invoice = Invoice::with(['items.product', 'items.variant', 'customer', 'company', 'invoiceType', 'payments'])
-                ->findOrFail($id);
+            $invoice->load(['items.product', 'items.variant', 'customer', 'company', 'invoiceType', 'payments']);
 
             return response()->json([
                 'success' => true,
@@ -79,8 +81,10 @@ class InvoiceController extends Controller
      */
     public function emailPDF($id, Request $request)
     {
+        $invoice = app(\App\Services\InvoiceReadAccess::class)->find(Invoice::class, $id);
+        if ($invoice instanceof JsonResponse) return $invoice;
         try {
-            $invoice = Invoice::with(['items.product', 'customer', 'company'])->findOrFail($id);
+            $invoice->load(['items.product', 'customer', 'company']);
 
             $recipients = $request->input('recipients', [$invoice->user->email]);
             $subject = $request->input('subject');
@@ -313,24 +317,10 @@ class InvoiceController extends Controller
      */
     public function show($id): JsonResponse
     {
+        $invoice = app(\App\Services\InvoiceReadAccess::class)->find(Invoice::class, $id);
+        if ($invoice instanceof JsonResponse) return $invoice;
         try {
-            $invoice = Invoice::with($this->showRelations)->findOrFail($id);
-
-            // التحقق من صلاحية الوصول
-            /** @var \App\Models\User $authUser */
-            $authUser = Auth::user();
-            if (!$authUser->hasPermissionTo(perm_key('admin.super'))) {
-                if ($invoice->company_id !== $authUser->active_company_id && $invoice->user_id !== $authUser->id) {
-                    Log::warning('Unauthorized access attempt to invoice details', [
-                        'user_id' => $authUser->id,
-                        'invoice_id' => $id,
-                        'company_id' => $invoice->company_id,
-                        'user_company_id' => $authUser->active_company_id
-                    ]);
-                    return api_forbidden('ليس لديك صلاحية للوصول لهذه الفاتورة.');
-                }
-            }
-
+            $invoice->load($this->showRelations);
             return api_success(new InvoiceResource($invoice), 'تم جلب بيانات الفاتورة بنجاح.');
         } catch (Throwable $e) {
             return api_exception($e);

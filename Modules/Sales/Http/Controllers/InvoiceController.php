@@ -110,16 +110,10 @@ class InvoiceController extends Controller
 
     public function show($id): JsonResponse
     {
+        $invoice = app(\App\Services\InvoiceReadAccess::class)->find(Invoice::class, $id);
+        if ($invoice instanceof JsonResponse) return $invoice;
         try {
-            $invoice = Invoice::with($this->showRelations)->findOrFail($id);
-            $authUser = Auth::user();
-            
-            if (!$authUser->hasPermissionTo(perm_key('admin.super'))) {
-                if ($invoice->company_id !== $authUser->active_company_id && $invoice->user_id !== $authUser->id) {
-                    return api_forbidden('ليس لديك صلاحية للوصول لهذه الفاتورة.');
-                }
-            }
-
+            $invoice->load($this->showRelations);
             return api_success(new InvoiceResource($invoice), 'تم جلب بيانات الفاتورة بنجاح.');
         } catch (Throwable $e) {
             return api_exception($e);
@@ -239,9 +233,12 @@ class InvoiceController extends Controller
 
     public function downloadPDF($id)
     {
+        $invoice = app(\App\Services\InvoiceReadAccess::class)->find(Invoice::class, $id);
+        if ($invoice instanceof JsonResponse) return $invoice;
         try {
-            $invoice = Invoice::with(['items.product', 'items.variant', 'customer', 'company', 'invoiceType', 'payments'])->findOrFail($id);
-            return app(PDFService::class)->generateInvoicePDF($invoice);
+            $response = app(PDFService::class)->generateInvoicePDF($invoice);
+            $response->headers->set('Cache-Control', 'private, no-store');
+            return $response;
         } catch (\Exception $e) {
             return response()->json(['error' => 'فشل في إنشاء PDF'], 500);
         }
