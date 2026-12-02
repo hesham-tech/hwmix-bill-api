@@ -72,7 +72,8 @@ final class EnsureReportAccess
             if (!$manager && !$allowed) return $this->deny(403);
 
             $identity->active_company_id = $company;
-            $identity->unsetRelation('permissions')->unsetRelation('roles');
+            // Drop copied tenant relations as well as permissions before reading the selected company.
+            $identity->setRelations([]);
             $guard->setUser($identity); $request->setUserResolver(fn()=>$identity);
             setPermissionsTeamId($company); config(['app.active_branch_id'=>$selected]);
             $request->headers->set('X-HWNIX-COMPANY',(string)$company);

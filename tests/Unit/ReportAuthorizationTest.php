@@ -206,14 +206,19 @@ final class ReportAuthorizationTest extends TestCase
     public function test_selected_company_identity_headers_and_team_restore_after_exception(): void
     {
         $this->permissions=['admin.super'];
+        $this->user->setRelation('activeCompany', new \App\Models\Company(['id'=>1]));
         $this->app->instance(\App\Http\Controllers\Reports\SalesReportController::class,new class extends \App\Http\Controllers\Controller {
-            public function callAction($method,$parameters){throw new \LogicException('fixture-failure');}
+            public function callAction($method,$parameters){
+                if(auth()->user()->relationLoaded('activeCompany'))throw new \LogicException('stale-tenant-relation');
+                throw new \LogicException('fixture-failure');
+            }
         });
         try{$this->call('sales',['company_id'=>2]);$this->fail('fixture exception expected');}catch(\LogicException $e){$this->assertSame('fixture-failure',$e->getMessage());}
         $this->assertSame(1,$this->user->active_company_id);$this->assertSame($this->user,$this->app['auth']->user());
         $this->assertSame(1,$this->team);$this->assertSame(10,config('app.active_branch_id'));
         $this->assertFalse($this->app['request']->hasHeader('X-HWNIX-COMPANY'));
         $this->assertFalse($this->app['request']->attributes->has(EnsureReportAccess::CONTEXT));
+        $this->assertTrue($this->user->relationLoaded('activeCompany'));
     }
 
     public function test_raw_joins_do_not_disclose_foreign_objects_even_with_inconsistent_references(): void
