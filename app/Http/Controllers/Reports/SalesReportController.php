@@ -204,19 +204,15 @@ class SalesReportController extends BaseReportController
             ->first();
 
         $activeSubscriptions = \DB::table('subscriptions')
-            ->whereIn('id', function ($q) use ($invoiceSubQuery) {
-                $q->select('subscription_id')
-                    ->from('invoice_items')
-                    ->whereIn('invoice_id', $invoiceSubQuery)
-                    ->whereNotNull('subscription_id');
-            })
-            ->orWhere(function ($q) use ($query) {
-                // Or linked to the same customers in the same period
-                $customerIds = (clone $query)->select('user_id');
-                $q->whereIn('user_id', $customerIds);
-            })
-            ->where('status', 'active')
-            ->count();
+            ->where('company_id', request()->attributes->get(\App\Http\Middleware\EnsureReportAccess::CONTEXT))
+            ->where(function ($scope) use ($invoiceSubQuery, $query) {
+                $scope->whereIn('id', function ($q) use ($invoiceSubQuery) {
+                    $q->select('subscription_id')->from('invoice_items')
+                        ->whereIn('invoice_id', $invoiceSubQuery)->whereNotNull('subscription_id');
+                })->orWhere(function ($q) use ($query) {
+                    $q->whereIn('user_id', (clone $query)->select('user_id'));
+                });
+            })->where('status', 'active')->count();
 
         return [
             'total_services_count' => $serviceItems->count ?? 0,

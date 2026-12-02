@@ -29,8 +29,11 @@ class StockReportController extends BaseReportController
         $query = DB::table('stocks')
             ->join('product_variants', 'stocks.variant_id', '=', 'product_variants.id')
             ->join('products', 'product_variants.product_id', '=', 'products.id')
+            ->whereColumn('products.company_id', 'stocks.company_id')
             ->leftJoin('invoice_items', 'product_variants.id', '=', 'invoice_items.variant_id')
-            ->leftJoin('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
+            ->leftJoin('invoices', function ($join) {
+                $join->on('invoice_items.invoice_id', '=', 'invoices.id')->whereColumn('invoices.company_id', 'stocks.company_id');
+            })
             ->leftJoin('invoice_types', 'invoices.invoice_type_id', '=', 'invoice_types.id')
             ->select([
                 'product_variants.product_id',
@@ -108,6 +111,7 @@ class StockReportController extends BaseReportController
         $valuationQuery = DB::table('stocks')
             ->join('product_variants', 'stocks.variant_id', '=', 'product_variants.id')
             ->join('products', 'product_variants.product_id', '=', 'products.id')
+            ->whereColumn('products.company_id', 'stocks.company_id')
             ->where('stocks.status', 'available');
 
         if (!empty($filters['company_id'])) {
@@ -168,6 +172,7 @@ class StockReportController extends BaseReportController
         $itemQuery = DB::table('stocks')
             ->join('product_variants', 'stocks.variant_id', '=', 'product_variants.id')
             ->join('products', 'product_variants.product_id', '=', 'products.id')
+            ->whereColumn('products.company_id', 'stocks.company_id')
             ->where('stocks.status', 'available')
             ->where('products.product_type', 'physical');
 
@@ -217,6 +222,7 @@ class StockReportController extends BaseReportController
         $inactiveQuery = DB::table('stocks')
             ->join('product_variants', 'stocks.variant_id', '=', 'product_variants.id')
             ->join('products', 'product_variants.product_id', '=', 'products.id')
+            ->whereColumn('products.company_id', 'stocks.company_id')
             ->where('stocks.status', 'available')
             ->where('stocks.updated_at', '<', $cutoffDate);
 

@@ -89,6 +89,7 @@ class CashFlowReportController extends BaseReportController
 
         $byCashBoxQuery = DB::table('transactions')
             ->join('cash_boxes', 'transactions.cashbox_id', '=', 'cash_boxes.id')
+            ->whereColumn('cash_boxes.company_id', 'transactions.company_id')
             ->whereDate('transactions.created_at', '>=', $dateFrom)
             ->whereDate('transactions.created_at', '<=', $dateTo);
 

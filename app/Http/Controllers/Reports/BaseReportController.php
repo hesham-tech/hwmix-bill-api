@@ -43,12 +43,10 @@ abstract class BaseReportController extends Controller
             });
         }
 
-        // Company scope
-        if (!empty($filters['company_id'])) {
-            $query->where('company_id', $filters['company_id']);
-        } elseif (method_exists($query->getModel(), 'scopeWhereCompanyIsCurrent')) {
-            $query->whereCompanyIsCurrent();
-        }
+        // Always use the middleware-authorized company, never a caller-provided fallback.
+        $company = request()->attributes->get(\App\Http\Middleware\EnsureReportAccess::CONTEXT);
+        abort_unless($company, 403);
+        $query->where($query->getModel()->qualifyColumn('company_id'), $company);
 
         // User/Customer filtering
         if (!empty($filters['user_id'])) {
@@ -114,6 +112,7 @@ abstract class BaseReportController extends Controller
         return \DB::table('invoice_items')
             ->join('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
             ->join('products', 'invoice_items.product_id', '=', 'products.id')
+            ->whereColumn('products.company_id', 'invoices.company_id')
             ->whereIn('invoices.id', $subQuery)
             ->select([
                 'products.id as product_id',
@@ -258,7 +257,7 @@ abstract class BaseReportController extends Controller
         $data = $request->validate([
             'date_from' => 'nullable', // Flexible date validation
             'date_to' => 'nullable',
-            'company_id' => 'nullable|exists:companies,id',
+            'company_id' => 'required|integer',
             'user_id' => 'nullable|exists:users,id',
             'product_id' => 'nullable|exists:products,id',
             'status' => 'nullable|string',
@@ -266,6 +265,9 @@ abstract class BaseReportController extends Controller
             'export' => 'nullable|in:pdf,excel,csv',
             'per_page' => 'nullable|integer|min:10|max:100',
         ]);
+
+        $data['company_id'] = $request->attributes->get(\App\Http\Middleware\EnsureReportAccess::CONTEXT);
+        abort_unless($data['company_id'], 403);
 
         // Normalize dates to Y-m-d
         if (!empty($data['date_from'])) {

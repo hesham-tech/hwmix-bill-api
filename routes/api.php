@@ -83,7 +83,7 @@ Route::middleware(['auth:sanctum', 'scope_company', 'branch_context', 'throttle:
     });
 
     // ================== Reports Routes ==================
-    Route::prefix('reports')->group(function () {
+    Route::prefix('reports')->middleware(['auth:sanctum', \App\Http\Middleware\EnsureReportAccess::class])->group(function () {
         // Sales Reports
         Route::get('/sales', [\App\Http\Controllers\Reports\SalesReportController::class, 'index']);
         Route::get('/sales/top-products', [\App\Http\Controllers\Reports\SalesReportController::class, 'topProducts']);
@@ -320,7 +320,7 @@ Route::middleware(['auth:sanctum', 'scope_company', 'branch_context', 'throttle:
     });
 
     // Summary Reports (High Performance)
-    Route::get('reports/profit-loss-summary', [\App\Http\Controllers\Reports\ProfitLossReportController::class, 'profitLossSummary']);
+    Route::get('reports/profit-loss-summary', [\App\Http\Controllers\Reports\ProfitLossReportController::class, 'profitLossSummary'])->middleware(['auth:sanctum', \App\Http\Middleware\EnsureReportAccess::class]);
 
     // ================== Task Management ==================
     Route::apiResource('tasks', TaskController::class);

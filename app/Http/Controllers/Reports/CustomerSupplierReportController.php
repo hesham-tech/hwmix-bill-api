@@ -213,21 +213,19 @@ class CustomerSupplierReportController extends BaseReportController
         $dateTo = $filters['date_to'] ?? null;
 
         // Fetch from FinancialLedger
+        $company = $filters['company_id'];
         $query = \App\Models\FinancialLedger::withoutGlobalScopes()
-            ->where(function($q) use ($userId) {
-                // Cash operations (Receipts/Payments) for this user
-                $q->where('source_type', \App\Models\User::class)
-                  ->where('source_id', $userId);
-            })
-            ->orWhere(function($q) use ($userId) {
-                // Invoices (AR/AP) for this user
-                $q->where('source_type', \Modules\Sales\Models\Invoice::class)
-                  ->whereIn('source_id', function($sub) use ($userId) {
-                      $sub->select('id')->from('invoices')->where('user_id', $userId);
-                  })
-                  ->whereIn('account_type', ['asset', 'liability']);
-            })
-            ->orderBy('entry_date', 'asc');
+            ->where('company_id', $company)
+            ->where(function($scope) use ($userId, $company) {
+                $scope->where(function($q) use ($userId) {
+                    $q->where('source_type', User::class)->where('source_id', $userId);
+                })->orWhere(function($q) use ($userId, $company) {
+                    $q->where('source_type', \Modules\Sales\Models\Invoice::class)
+                        ->whereIn('source_id', function($sub) use ($userId, $company) {
+                            $sub->select('id')->from('invoices')->where('company_id', $company)->where('user_id', $userId);
+                        })->whereIn('account_type', ['asset', 'liability']);
+                });
+            })->orderBy('entry_date', 'asc');
 
         if ($dateFrom) {
             $query->whereDate('entry_date', '>=', $dateFrom);
@@ -239,7 +237,7 @@ class CustomerSupplierReportController extends BaseReportController
         $ledgers = $query->get();
 
         $balance = 0;
-        $statement = $ledgers->map(function ($ledger) use (&$balance) {
+        $statement = $ledgers->map(function ($ledger) use (&$balance, $company) {
             $amount = (float) $ledger->amount;
             
             // For AR/AP logic:
@@ -267,7 +265,7 @@ class CustomerSupplierReportController extends BaseReportController
                 'amount' => round($signedAmount, 2),
                 'client_balance_after' => round($balance, 2),
                 'source_invoice_id' => $ledger->source_type === \Modules\Sales\Models\Invoice::class ? $ledger->source_id : null,
-                'source_invoice' => $ledger->source_type === \Modules\Sales\Models\Invoice::class ? \Modules\Sales\Models\Invoice::find($ledger->source_id) : null,
+                'source_invoice' => $ledger->source_type === \Modules\Sales\Models\Invoice::class ? \Modules\Sales\Models\Invoice::where('company_id', $company)->find($ledger->source_id) : null,
             ];
         })->reverse()->values(); // Reverse to match DESC order for the frontend if needed, but wait! We can paginate it manually!
 
@@ -300,7 +298,7 @@ public function performance(Request $request)
         $dateTo = $filters['date_to'] ?? now()->toDateString();
 
         // Sales to this customer
-        $salesQuery = Invoice::query()
+        $salesQuery = Invoice::query()->where('company_id', $filters['company_id'])
             ->whereHas('invoiceType', fn($q) => $q->where('code', 'sale'))
             ->where('user_id', $userId)
             ->whereBetween('created_at', [$dateFrom, $dateTo]);
@@ -332,6 +330,8 @@ public function performance(Request $request)
         $topProducts = DB::table('invoice_items')
             ->join('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
             ->join('products', 'invoice_items.product_id', '=', 'products.id')
+            ->whereColumn('products.company_id', 'invoices.company_id')
+            ->where('invoices.company_id', $filters['company_id'])
             ->where('invoices.user_id', $userId)
             ->whereBetween('invoices.created_at', [$dateFrom, $dateTo])
             ->select([

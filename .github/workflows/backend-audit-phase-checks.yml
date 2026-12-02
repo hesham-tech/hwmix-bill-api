@@ -18,6 +18,8 @@ on:
       - 'app/Http/Controllers/LogController.php'
       - 'app/Http/Middleware/EnsureActivityLogAccess.php'
       - 'app/Http/Resources/ActivityLogResource.php'
+      - 'app/Http/Controllers/Reports/**'
+      - 'app/Http/Middleware/EnsureReportAccess.php'
       - 'app/Services/ActivityLogReader.php'
       - 'app/Policies/ActivityLogPolicy.php'
       - 'app/Support/ActivityLogData.php'
@@ -80,6 +82,7 @@ jobs:
           tests/Unit/SystemBackupAuthorizationTest.php
           tests/Unit/AiAdministrationAuthorizationTest.php
           tests/Unit/ActivityLogAuthorizationTest.php
+          tests/Unit/ReportAuthorizationTest.php
 
       - name: Check staging deployment scripts
         run: |

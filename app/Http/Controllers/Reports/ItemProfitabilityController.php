@@ -42,6 +42,7 @@ class ItemProfitabilityController extends Controller
 
         $baseQuery = InvoiceItem::where('invoice_items.company_id', $companyId)
             ->join('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
+            ->where('invoices.company_id', $companyId)
             ->whereIn('invoices.invoice_type_code', ['sale', 'installment_sale', 'sale_return'])
             ->whereNotIn('invoices.status', ['draft', 'canceled'])
             ->whereBetween(DB::raw('COALESCE(DATE(invoices.issue_date), DATE(invoices.created_at))'), [$dateFrom, $dateTo]);
