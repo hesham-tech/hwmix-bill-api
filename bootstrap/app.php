@@ -46,6 +46,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->appendToGroup('api', \App\Http\Middleware\ScopePermissionsByCompany::class);
         $middleware->appendToGroup('api', \App\Http\Middleware\BranchContextMiddleware::class);
         $middleware->appendToGroup('api', \App\Http\Middleware\IdempotencyMiddleware::class);
+        // Resolve the authenticated tenant/branch before deriving durable request ownership.
+        $middleware->appendToPriorityList(\Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class, \App\Http\Middleware\MobileCompanyContextMiddleware::class);
+        $middleware->appendToPriorityList(\App\Http\Middleware\MobileCompanyContextMiddleware::class, \App\Http\Middleware\EnsureCompanyIsActive::class);
+        $middleware->appendToPriorityList(\App\Http\Middleware\EnsureCompanyIsActive::class, \App\Http\Middleware\ScopePermissionsByCompany::class);
+        $middleware->appendToPriorityList(\App\Http\Middleware\ScopePermissionsByCompany::class, \App\Http\Middleware\BranchContextMiddleware::class);
+        $middleware->appendToPriorityList([\App\Http\Middleware\BranchContextMiddleware::class, \Illuminate\Routing\Middleware\ThrottleRequests::class, \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class], \App\Http\Middleware\IdempotencyMiddleware::class);
+
     })
     ->withSchedule(function (Schedule $schedule) {
         $schedule->command('store:tick --limit=10 --seconds=20')->everyMinute()->withoutOverlapping(2);

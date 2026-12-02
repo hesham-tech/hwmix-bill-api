@@ -24,6 +24,16 @@ on:
       - 'app/Http/Controllers/InvoiceController.php'
       - 'app/Services/InvoiceReadAccess.php'
       - 'app/Services/PDFService.php'
+      - 'app/Http/Middleware/IdempotencyMiddleware.php'
+      - 'Modules/HwnixCash/Http/Middleware/IdempotencyMiddleware.php'
+      - 'app/Services/RequestIdempotency.php'
+      - 'app/Support/IdempotencyFingerprint.php'
+      - 'app/Console/Commands/PruneIdempotencyResponses.php'
+      - 'config/idempotency.php'
+      - 'database/migrations/2026_12_02_000001_create_idempotency_requests_table.php'
+      - 'bootstrap/app.php'
+      - 'tests/Support/**'
+      - 'tests/Fixtures/**'
       - 'app/Services/ActivityLogReader.php'
       - 'app/Policies/ActivityLogPolicy.php'
       - 'app/Support/ActivityLogData.php'
@@ -88,6 +98,9 @@ jobs:
           tests/Unit/ActivityLogAuthorizationTest.php
           tests/Unit/ReportAuthorizationTest.php
           tests/Unit/InvoiceReadAuthorizationTest.php
+          tests/Unit/RequestIdempotencyTest.php
+          tests/Unit/RequestIdempotencyProcessTest.php
+          tests/Unit/IdempotencyBootstrapPriorityTest.php
 
       - name: Check staging deployment scripts
         run: |
