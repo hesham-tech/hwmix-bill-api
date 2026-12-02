@@ -373,9 +373,13 @@ class AuthController extends Controller
     {
         try {
             $action->execute($request->email, $request->frontend_url);
-            return api_success([], 'تم إرسال رمز التحقق (OTP) إلى بريدك الإلكتروني بنجاح.');
+            return api_success([], 'إذا كان البريد مسجلًا، فسيصلك رمز لاستعادة كلمة المرور.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            throw $e;
+        } catch (ValidationException $e) {
+            return new JsonResponse(['status'=>false,'message'=>\App\Services\PasswordRecovery::INVALID,'errors'=>[]],422);
         } catch (Throwable $e) {
-            return api_error($e->getMessage(), [], 422);
+            return api_success([], 'إذا كان البريد مسجلًا، فسيصلك رمز لاستعادة كلمة المرور.');
         }
     }
 
@@ -394,8 +398,12 @@ class AuthController extends Controller
         try {
             $action->execute($request->email, $request->otp, $request->password);
             return api_success([], 'تم إعادة تعيين كلمة المرور بنجاح، يمكنك الآن تسجيل الدخول.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            throw $e;
+        } catch (ValidationException $e) {
+            return new JsonResponse(['status'=>false,'message'=>\App\Services\PasswordRecovery::INVALID,'errors'=>[]],422);
         } catch (Throwable $e) {
-            return api_error($e->getMessage(), [], 422);
+            return new JsonResponse(['status'=>false,'message'=>'تعذر إكمال استعادة الحساب الآن، حاول لاحقًا.','errors'=>[]],503);
         }
     }
 
@@ -410,8 +418,8 @@ class AuthController extends Controller
     public function verifyOtp(\Illuminate\Http\Request $request, VerifyForgotPasswordOtpAction $action): JsonResponse
     {
         $request->validate([
-            'email' => 'required|email|exists:users,email',
-            'otp' => 'required|string|size:6',
+            'email' => 'required|email|max:254',
+            'otp' => 'required|string|regex:/^[0-9]{6}$/D',
         ], [
             'email.required' => 'البريد الإلكتروني مطلوب.',
             'email.email' => 'يجب إدخال بريد إلكتروني صالح.',
@@ -423,8 +431,12 @@ class AuthController extends Controller
         try {
             $action->execute($request->email, $request->otp);
             return api_success(['valid' => true], 'رمز التحقق صحيح وصالح.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            throw $e;
+        } catch (ValidationException $e) {
+            return new JsonResponse(['status'=>false,'message'=>\App\Services\PasswordRecovery::INVALID,'errors'=>[]],422);
         } catch (Throwable $e) {
-            return api_error($e->getMessage(), [], 422);
+            return new JsonResponse(['status'=>false,'message'=>'تعذر إكمال استعادة الحساب الآن، حاول لاحقًا.','errors'=>[]],503);
         }
     }
 }

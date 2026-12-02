@@ -27,6 +27,11 @@ on:
       - 'app/Http/Middleware/IdempotencyMiddleware.php'
       - 'Modules/HwnixCash/Http/Middleware/IdempotencyMiddleware.php'
       - 'app/Services/RequestIdempotency.php'
+      - 'app/Actions/Auth/**'
+      - 'app/Services/PasswordRecovery.php'
+      - 'app/Http/Controllers/AuthController.php'
+      - 'app/Http/Requests/Auth/**'
+      - 'database/migrations/2026_12_02_000002_invalidate_legacy_recovery_codes.php'
       - 'app/Support/IdempotencyFingerprint.php'
       - 'app/Console/Commands/PruneIdempotencyResponses.php'
       - 'config/idempotency.php'
@@ -101,6 +106,8 @@ jobs:
           tests/Unit/RequestIdempotencyTest.php
           tests/Unit/RequestIdempotencyProcessTest.php
           tests/Unit/IdempotencyBootstrapPriorityTest.php
+          tests/Unit/PasswordRecoveryTest.php
+          tests/Unit/PasswordRecoveryProcessTest.php
 
       - name: Check staging deployment scripts
         run: |
