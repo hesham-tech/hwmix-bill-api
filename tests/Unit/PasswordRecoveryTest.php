@@ -118,6 +118,32 @@ final class PasswordRecoveryTest extends TestCase
         $this->assertSame(1,$this->h->connection()->table('password_reset_tokens')->count());
         $this->assertTrue(Hash::check('old-password',$this->h->connection()->table('users')->where('id',1)->value('password')));
     }
+    public function test_issuer_sends_the_actual_hashed_code_using_active_company_mail_without_network(): void
+    {
+        $this->h->connection()->statement('CREATE TABLE mail_settings(id INTEGER PRIMARY KEY, company_id INTEGER, mail_host TEXT, deleted_at TEXT)');
+        $this->h->connection()->table('users')->where('id',1)->update(['active_company_id'=>77]);
+        $this->h->connection()->table('mail_settings')->insert([
+            ['id'=>20,'company_id'=>77,'mail_host'=>'fixture-tenant.invalid','deleted_at'=>null],
+            ['id'=>21,'company_id'=>88,'mail_host'=>'wrong-company.invalid','deleted_at'=>null],
+        ]);
+        $mailer=new class {
+            public string $recipient='';public array $sent=[];
+            public function to($email){$this->recipient=$email;return $this;}
+            public function send($mail){$this->sent[]=$mail;}
+        };
+        $manager=\Mockery::mock(\Illuminate\Mail\MailManager::class);
+        $manager->shouldReceive('purge')->once()->with('tenant_mailer_20');
+        $manager->shouldReceive('mailer')->once()->with('tenant_mailer_20')->andReturn($mailer);
+        \Illuminate\Support\Facades\Mail::swap($manager);
+        (new SendForgotPasswordOtpAction)->execute('user1@example.test','https://frontend.example.test/forgot-password');
+        $this->assertSame('user1@example.test',$mailer->recipient);$this->assertCount(1,$mailer->sent);
+        $this->assertInstanceOf(\App\Mail\SendOtpMail::class,$mailer->sent[0]);
+        $this->assertSame('fixture-tenant.invalid',config('mail.mailers.tenant_mailer_20.host'));
+        $this->assertTrue(Hash::check($mailer->sent[0]->otp,substr($this->h->connection()->table('password_reset_tokens')->value('token'),7)));
+        $this->assertSame(0,$this->h->connection()->transactionLevel());
+        (new SendForgotPasswordOtpAction)->execute('missing@example.test');
+        $this->assertCount(1,$mailer->sent);
+    }
     public function test_controller_masks_delivery_errors_and_recovery_payloads_are_never_logged(): void
     {
         $controller=new AuthController;$request=ForgotPasswordRequest::create('/forgot-password','POST',['email'=>'missing@example.test']);

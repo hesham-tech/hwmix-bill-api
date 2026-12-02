@@ -46,7 +46,7 @@ final class PasswordRecoveryHarness
     }
     public function migrate(): void
     {
-        foreach(['0001_01_01_000004_create_users_table.php','0001_01_01_000005_create_cache_table.php','2024_11_15_094219_create_personal_access_tokens_table.php'] as $file){
+        foreach(['0001_01_01_000004_create_users_table.php','0001_01_01_000005_create_cache_table.php','2024_11_15_094219_create_personal_access_tokens_table.php','2026_05_16_012155_rename_company_id_to_active_company_id_in_users_table.php'] as $file){
             (require $this->app->basePath('database/migrations/'.$file))->up();
         }
     }

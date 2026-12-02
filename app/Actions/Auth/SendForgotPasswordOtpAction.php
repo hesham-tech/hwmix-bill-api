@@ -26,11 +26,14 @@ class SendForgotPasswordOtpAction
         [$user, $otp] = $issued;
 
         // 4. إرسال البريد الإلكتروني عبر خادم بريد الشركة النشطة أو خادم النظام الافتراضي
-        $mailSetting = MailSetting::where('company_id', $user->company_id)->first();
+        $companyId = $user->active_company_id ?? null;
+        $mailSetting = $companyId
+            ? MailSetting::withoutGlobalScopes()->where('company_id', $companyId)->whereNull('deleted_at')->first()
+            : null;
 
         if (!$mailSetting || empty($mailSetting->mail_host)) {
             $masterCompanyId = env('SYSTEM_MASTER_COMPANY_ID', 1);
-            $mailSetting = MailSetting::where('company_id', $masterCompanyId)->first();
+            $mailSetting = MailSetting::withoutGlobalScopes()->where('company_id', $masterCompanyId)->whereNull('deleted_at')->first();
         }
 
         if ($mailSetting && !empty($mailSetting->mail_host)) {
