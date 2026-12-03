@@ -4,7 +4,7 @@
 
 namespace Modules\AiPlatform\Drivers;
 
-use Illuminate\Support\Facades\Http;
+use Modules\AiPlatform\Services\Security\ProviderHttp;
 use Illuminate\Support\Facades\Log;
 use Modules\AiPlatform\Contracts\Drivers\ProviderDriverInterface;
 use Modules\AiPlatform\Enums\ProviderType;
@@ -84,7 +84,7 @@ class GeminiDriver implements ProviderDriverInterface
         }
 
         // استنفدنا كل الاحتمالات
-        Log::error("[Gemini Driver] [All Models Failed] Last error: " . ($lastResult?->errorMessage ?? 'Unknown'));
+        Log::error("[Gemini Driver] [All Models Failed] Last error: AI provider request failed.");
         return $lastResult ?? ExecutionResultDTO::failure(
             AiErrorCode::AI_DRIVER_NETWORK_ERROR->value,
             'فشلت جميع نماذج Google Gemini المتاحة',
@@ -102,7 +102,7 @@ class GeminiDriver implements ProviderDriverInterface
         float   $startTime
     ): ExecutionResultDTO {
         try {
-            $endpoint = ($baseUrl ?: "https://generativelanguage.googleapis.com") . "/v1beta/models/{$model}:generateContent?key={$apiKey}";
+            $endpoint = ProviderHttp::base('gemini',$baseUrl) . "/v1beta/models/{$model}:generateContent";
 
             $payload = [
                 'contents' => [['parts' => [['text' => $prompt]]]]
@@ -114,8 +114,8 @@ class GeminiDriver implements ProviderDriverInterface
                 ];
             }
 
-            $response = Http::timeout(20)->withHeaders([
-                'Content-Type' => 'application/json',
+            $response = app(ProviderHttp::class)->client('gemini',$baseUrl)->timeout(20)->withHeaders([
+                'Content-Type' => 'application/json', 'x-goog-api-key' => $apiKey,
             ])->post($endpoint, $payload);
 
             $latency = (int)((microtime(true) - $startTime) * 1000);
@@ -124,7 +124,7 @@ class GeminiDriver implements ProviderDriverInterface
             if ($response->successful()) {
                 $data = $response->json();
                 $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? '';
-                
+
                 // استخراج النص النقي في حال إرجاع JSON أو Structured Output
                 $cleanJsonText = trim($text);
                 if (preg_match('/```json\s*(.*?)\s*```/s', $cleanJsonText, $matches)) {
@@ -157,20 +157,20 @@ class GeminiDriver implements ProviderDriverInterface
 
             $errJson = $response->json();
             $errorMessage = $errJson['error']['message'] ?? $response->body() ?: 'Unknown error';
-            Log::warning("[Gemini Driver] [API Error] Model: {$model}, Message: {$errorMessage}");
+            Log::warning("[Gemini Driver] [API Error] Model: {$model}, Message: AI provider request failed.");
 
             $errorCode = AiErrorCode::AI_DRIVER_NETWORK_ERROR->value;
             if (str_contains($errorMessage, 'API key not valid'))        $errorCode = AiErrorCode::AI_PROVIDER_AUTH_FAILED->value;
             if (str_contains($errorMessage, 'exceeded your current quota')) $errorCode = AiErrorCode::AI_PROVIDER_QUOTA_EXCEEDED->value;
 
-            return ExecutionResultDTO::failure($errorCode, $errorMessage, $latency, 'Driver', 'GoogleGemini');
+            return ExecutionResultDTO::failure($errorCode, 'AI provider request failed.', $latency, 'Driver', 'GoogleGemini');
 
         } catch (\Exception $e) {
             $latency = (int)((microtime(true) - $startTime) * 1000);
-            Log::error("[Gemini Driver] [Exception] Model: {$model}, Exception: {$e->getMessage()}");
+            Log::error("[Gemini Driver] [Exception] Model: {$model}, Exception: AI provider transport failed.");
             return ExecutionResultDTO::failure(
                 AiErrorCode::AI_DRIVER_NETWORK_ERROR->value,
-                $e->getMessage(), $latency, 'Driver', 'System'
+                'AI provider transport failed.', $latency, 'Driver', 'System'
             );
         }
     }
@@ -191,21 +191,29 @@ class GeminiDriver implements ProviderDriverInterface
 
     public function stream(string $builtPrompt, array $options, string $apiKey, ?string $baseUrl = null): \Generator
     {
-        $model = $this->normalizeModelName($options['model_id'] ?? $options['model'] ?? 'gemini-1.5-flash');
-        $endpoint = ($baseUrl ?: "https://generativelanguage.googleapis.com") . "/v1beta/models/{$model}:streamGenerateContent?key={$apiKey}";
+        try {
 
-        $response = Http::withHeaders(['Content-Type' => 'application/json'])->send('POST', $endpoint, [
+        $model = $this->normalizeModelName($options['model_id'] ?? $options['model'] ?? 'gemini-1.5-flash');
+        $endpoint = ProviderHttp::base('gemini',$baseUrl) . "/v1beta/models/{$model}:streamGenerateContent";
+
+        $response = app(ProviderHttp::class)->client('gemini',$baseUrl)->withHeaders(['Content-Type' => 'application/json','x-goog-api-key'=>$apiKey])->send('POST', $endpoint, [
             'json'   => ['contents' => [['parts' => [['text' => $builtPrompt]]]]],
             'stream' => true,
         ]);
 
         $body = $response->toPsrResponse()->getBody();
         while (!$body->eof()) yield $body->read(1024);
+
+        } catch (\Throwable $e) { throw new \RuntimeException('AI provider stream failed.'); }
     }
 
     public function healthCheck(string $apiKey, ?string $baseUrl = null): bool
     {
-        $endpoint = ($baseUrl ?: "https://generativelanguage.googleapis.com") . "/v1beta/models?key={$apiKey}";
-        return Http::timeout(10)->get($endpoint)->successful();
+        try {
+
+        $endpoint = ProviderHttp::base('gemini',$baseUrl) . "/v1beta/models";
+        return app(ProviderHttp::class)->client('gemini',$baseUrl)->timeout(10)->withHeaders(['x-goog-api-key'=>$apiKey])->get($endpoint)->successful();
+
+        } catch (\Throwable $e) { return false; }
     }
 }

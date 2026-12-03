@@ -49,13 +49,14 @@ final class AiAdministrationAuthorizationTest extends TestCase
         // Actual checked-in migrations, never an invented permissive AI schema.
         $migrations = dirname(__DIR__, 2).'/Modules/AiPlatform/database/migrations/';
         foreach (['000002_create_ai_providers_table', '000003_create_ai_models_table', '000008_create_ai_prompts_table',
-            '000009_create_ai_prompt_versions_table', '000011_create_ai_agents_table', '000022_create_ai_provider_accounts_table'] as $file) {
+            '000009_create_ai_prompt_versions_table', '000010_create_ai_prompt_variables_table', '000011_create_ai_agents_table', '000022_create_ai_provider_accounts_table'] as $file) {
             (require $migrations.'2024_01_01_'.$file.'.php')->up();
         }
         (require $migrations.'2026_07_30_000003_add_account_scope_to_ai_provider_accounts_table.php')->up();
+        (require dirname(__DIR__,2).'/database/migrations/2026_12_03_000001_add_ai_admin_content_fields.php')->up();
         $connection->statement('CREATE TABLE ai_capabilities (id INTEGER PRIMARY KEY, is_active INTEGER)');
         $connection->statement('CREATE TABLE ai_usage_logs (id INTEGER PRIMARY KEY, company_id INTEGER, total_cost NUMERIC, total_tokens INTEGER, created_at TEXT)');
-        $connection->table('ai_providers')->insert(['id' => 1, 'key' => 'fixture', 'label' => 'Fixture', 'type' => 'llm', 'driver_class' => 'never-called', 'is_active' => 1]);
+        $connection->table('ai_providers')->insert(['id' => 1, 'key' => 'openai', 'label' => 'Fixture', 'type' => 'llm', 'driver_class' => \Modules\AiPlatform\Drivers\OpenAiDriver::class, 'is_active' => 1]);
         foreach ([1, 2, null] as $index => $company) {
             $id = $index + 1;
             $connection->table('ai_provider_accounts')->insert(['id' => $id, 'company_id' => $company, 'ai_provider_id' => 1, 'label' => 'Account-'.$id, 'api_key_encrypted' => 'fixture-cipher-'.$id, 'api_key_hint' => 'hint', 'is_active' => 1]);

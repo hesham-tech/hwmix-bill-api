@@ -4,7 +4,7 @@
 
 namespace Modules\AiPlatform\Drivers;
 
-use Illuminate\Support\Facades\Http;
+use Modules\AiPlatform\Services\Security\ProviderHttp;
 use Illuminate\Support\Facades\Log;
 use Modules\AiPlatform\Contracts\Drivers\ProviderDriverInterface;
 use Modules\AiPlatform\Enums\ProviderType;
@@ -47,7 +47,7 @@ class GroqDriver implements ProviderDriverInterface
     ): ExecutionResultDTO {
         $startTime = microtime(true);
         $model = $options['model_id'] ?? $options['model'] ?? 'llama-3.1-8b-instant';
-        $baseEndpoint = $baseUrl ?: "https://api.groq.com/openai/v1";
+        $baseEndpoint = ProviderHttp::base('groq',$baseUrl);
         $endpoint = "{$baseEndpoint}/chat/completions";
 
         Log::info("[Groq Driver] [HTTP] POST {$endpoint} for model: {$model}");
@@ -65,7 +65,7 @@ class GroqDriver implements ProviderDriverInterface
                 $payload['response_format'] = ['type' => 'json_object'];
             }
 
-            $response = Http::timeout(25)->withHeaders([
+            $response = app(ProviderHttp::class)->client('groq',$baseUrl)->timeout(25)->withHeaders([
                 'Authorization' => "Bearer {$apiKey}",
                 'Content-Type'  => 'application/json',
             ])->post($endpoint, $payload);
@@ -119,7 +119,7 @@ class GroqDriver implements ProviderDriverInterface
 
             $errJson = $response->json();
             $errorMessage = $errJson['error']['message'] ?? $response->body() ?: 'فشلت الاستجابة من Groq API';
-            Log::warning("[Groq Driver] [API Error] Model: {$model}, Status: {$response->status()}, Message: {$errorMessage}");
+            Log::warning("[Groq Driver] [API Error] Model: {$model}, Status: {$response->status()}, Message: AI provider request failed.");
 
             $errorCode = AiErrorCode::AI_DRIVER_NETWORK_ERROR->value;
             if (str_contains(strtolower($errorMessage), 'invalid api key') || str_contains(strtolower($errorMessage), 'unauthorized') || $response->status() === 401) {
@@ -130,17 +130,17 @@ class GroqDriver implements ProviderDriverInterface
 
             return ExecutionResultDTO::failure(
                 $errorCode,
-                $errorMessage,
+                'AI provider request failed.',
                 $latency,
                 'Driver',
                 'Groq'
             );
         } catch (\Exception $e) {
             $latency = (int) ((microtime(true) - $startTime) * 1000);
-            Log::error("[Groq Driver] [Exception] Model: {$model}, Message: {$e->getMessage()}");
+            Log::error("[Groq Driver] [Exception] Model: {$model}, Message: AI provider transport failed.");
             return ExecutionResultDTO::failure(
                 AiErrorCode::AI_DRIVER_NETWORK_ERROR->value,
-                $e->getMessage(),
+                'AI provider transport failed.',
                 $latency,
                 'Driver',
                 'Groq'
@@ -154,11 +154,13 @@ class GroqDriver implements ProviderDriverInterface
         string  $apiKey,
         ?string $baseUrl = null
     ): \Generator {
+        try {
+
         $model = $options['model_id'] ?? $options['model'] ?? 'llama-3.1-8b-instant';
-        $baseEndpoint = $baseUrl ?: "https://api.groq.com/openai/v1";
+        $baseEndpoint = ProviderHttp::base('groq',$baseUrl);
         $endpoint = "{$baseEndpoint}/chat/completions";
 
-        $response = Http::withHeaders([
+        $response = app(ProviderHttp::class)->client('groq',$baseUrl)->withHeaders([
             'Authorization' => "Bearer {$apiKey}",
             'Content-Type'  => 'application/json',
         ])->send('POST', $endpoint, [
@@ -176,17 +178,23 @@ class GroqDriver implements ProviderDriverInterface
         while (!$body->eof()) {
             yield $body->read(1024);
         }
+
+        } catch (\Throwable $e) { throw new \RuntimeException('AI provider stream failed.'); }
     }
 
     public function healthCheck(string $apiKey, ?string $baseUrl = null): bool
     {
-        $baseEndpoint = $baseUrl ?: "https://api.groq.com/openai/v1";
+        try {
+
+        $baseEndpoint = ProviderHttp::base('groq',$baseUrl);
         $endpoint = "{$baseEndpoint}/models";
 
-        $response = Http::withHeaders([
+        $response = app(ProviderHttp::class)->client('groq',$baseUrl)->withHeaders([
             'Authorization' => "Bearer {$apiKey}",
         ])->get($endpoint);
 
         return $response->successful();
+
+        } catch (\Throwable $e) { return false; }
     }
 }

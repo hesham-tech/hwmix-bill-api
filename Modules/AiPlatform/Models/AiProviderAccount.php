@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class AiProviderAccount extends Model
 {
     protected $table = 'ai_provider_accounts';
+    protected $hidden = ['api_key_encrypted', 'extra_headers'];
 
     protected $fillable = [
         'company_id',

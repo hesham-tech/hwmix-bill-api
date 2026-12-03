@@ -80,8 +80,8 @@ class ExecutionEngine implements ExecutionEngineInterface
         $promptText = '';
         if (!empty($request->promptKey)) {
             try {
-                /** @var \Modules\AiPlatform\Contracts\PromptEngineInterface $promptEngine */
-                $promptEngine = app(\Modules\AiPlatform\Contracts\PromptEngineInterface::class);
+                /** @var \Modules\AiPlatform\Contracts\Engines\PromptEngineInterface $promptEngine */
+                $promptEngine = app(\Modules\AiPlatform\Contracts\Engines\PromptEngineInterface::class);
                 $promptText = $promptEngine->build(
                     $request->promptKey,
                     $request->companyId ?? 1,
@@ -113,7 +113,6 @@ class ExecutionEngine implements ExecutionEngineInterface
                     ->first();
                 $selectedModelSlug = $activeModel?->model_id ?? 'gemini-1.5-flash';
 
-                $apiKey = $this->vault->decrypt($account->api_key_encrypted ?? '');
                 $driverClass = $account->provider?->driver_class ?? \Modules\AiPlatform\Drivers\GeminiDriver::class;
 
                 if (!class_exists($driverClass)) {
@@ -128,7 +127,8 @@ class ExecutionEngine implements ExecutionEngineInterface
                     'model_id' => $selectedModelSlug,
                 ]);
 
-                $baseUrl = $account->custom_base_url;
+                $baseUrl = \Modules\AiPlatform\Services\Security\ProviderHttp::accountBase($account,$driver);
+                $apiKey = $this->vault->decrypt($account->api_key_encrypted ?? '');
 
                 Log::info("[Execution Engine] Attempting execution using Account #{$account->id} ({$account->label}) with Model {$selectedModelSlug} [System Attempt #" . ($index + 1) . "]");
 
@@ -206,7 +206,6 @@ class ExecutionEngine implements ExecutionEngineInterface
             return;
         }
 
-        $apiKey = $this->vault->decrypt($account->api_key_encrypted ?? '');
         $driverClass = $account->provider?->driver_class ?? \Modules\AiPlatform\Drivers\GeminiDriver::class;
 
         if (!class_exists($driverClass)) {
@@ -222,7 +221,9 @@ class ExecutionEngine implements ExecutionEngineInterface
             'model_id' => $route->modelId ?? 'gemini-1.5-flash',
         ]);
 
-        $generator = $driver->stream($promptText, $options, $apiKey, $account->custom_base_url);
+        $baseUrl = \Modules\AiPlatform\Services\Security\ProviderHttp::accountBase($account,$driver);
+        $apiKey = $this->vault->decrypt($account->api_key_encrypted ?? '');
+        $generator = $driver->stream($promptText, $options, $apiKey, $baseUrl);
         foreach ($generator as $chunk) {
             yield $chunk;
         }

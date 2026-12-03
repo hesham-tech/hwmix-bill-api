@@ -2,7 +2,7 @@
 
 namespace Modules\AiPlatform\Engines;
 
-use Modules\AiPlatform\Contracts\PromptEngineInterface;
+use Modules\AiPlatform\Contracts\Engines\PromptEngineInterface;
 use Modules\AiPlatform\Models\AiPrompt;
 
 /**
@@ -19,6 +19,7 @@ class PromptEngine implements PromptEngineInterface
 
         $version = $prompt->versions()
             ->where('is_active', true)
+            ->where('locale', $locale)
             ->orderBy('version', 'desc')
             ->firstOrFail();
 
@@ -33,27 +34,10 @@ class PromptEngine implements PromptEngineInterface
         return $this->build($promptKey, $companyId, $variables);
     }
 
-    public function validate(string $promptKey, int $companyId, array $variables): bool
+    public function validate(string $promptKey, int $companyId, array $variables): array
     {
-        $prompt = AiPrompt::where('key', $promptKey)
-            ->where('company_id', $companyId)
-            ->where('is_active', true)
-            ->firstOrFail();
-
-        $version = $prompt->versions()
-            ->where('is_active', true)
-            ->orderBy('version_number', 'desc')
-            ->firstOrFail();
-
-        $requiredVariables = $version->variables()->pluck('name')->toArray();
-
-        foreach ($requiredVariables as $requiredVar) {
-            if (!array_key_exists($requiredVar, $variables)) {
-                return false;
-            }
-        }
-
-        return true;
+        $prompt=AiPrompt::where('key',$promptKey)->where('company_id',$companyId)->where('is_active',true)->firstOrFail();
+        return $prompt->variables()->where('is_required',true)->pluck('name')->filter(fn($name)=>!array_key_exists($name,$variables))->values()->all();
     }
 
     private function replaceVariables(string $template, array $variables): string

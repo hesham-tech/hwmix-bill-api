@@ -29,6 +29,7 @@ on:
       - 'app/Services/RequestIdempotency.php'
       - 'app/Actions/Auth/**'
       - 'app/Services/PasswordRecovery.php'
+      - 'database/migrations/2026_12_03_000001_add_ai_admin_content_fields.php'
       - 'app/Http/Controllers/AuthController.php'
       - 'app/Http/Requests/Auth/**'
       - 'database/migrations/2026_12_02_000002_invalidate_legacy_recovery_codes.php'
@@ -108,6 +109,8 @@ jobs:
           tests/Unit/IdempotencyBootstrapPriorityTest.php
           tests/Unit/PasswordRecoveryTest.php
           tests/Unit/PasswordRecoveryProcessTest.php
+          tests/Unit/AiHardeningTest.php
+          tests/Unit/AiProviderTransportTest.php
 
       - name: Check staging deployment scripts
         run: |

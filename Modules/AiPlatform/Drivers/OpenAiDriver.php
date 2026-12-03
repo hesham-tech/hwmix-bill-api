@@ -4,7 +4,7 @@
 
 namespace Modules\AiPlatform\Drivers;
 
-use Illuminate\Support\Facades\Http;
+use Modules\AiPlatform\Services\Security\ProviderHttp;
 use Modules\AiPlatform\Contracts\Drivers\ProviderDriverInterface;
 use Modules\AiPlatform\Enums\ProviderType;
 use Modules\AiPlatform\Enums\Capability;
@@ -46,10 +46,10 @@ class OpenAiDriver implements ProviderDriverInterface
     ): ExecutionResultDTO {
         $startTime = microtime(true);
         $model = $options['model_id'] ?? $options['model'] ?? 'gpt-4o-mini';
-        $endpoint = ($baseUrl ?: "https://api.openai.com/v1") . "/chat/completions";
+        $endpoint = ProviderHttp::base('openai',$baseUrl) . "/chat/completions";
 
         try {
-            $response = Http::withHeaders([
+            $response = app(ProviderHttp::class)->client('openai',$baseUrl)->withHeaders([
                 'Authorization' => "Bearer {$apiKey}",
                 'Content-Type' => 'application/json',
             ])->post($endpoint, [
@@ -64,13 +64,13 @@ class OpenAiDriver implements ProviderDriverInterface
             if ($response->successful()) {
                 $data = $response->json();
                 $text = $data['choices'][0]['content']['parts'][0]['text'] ?? $data['choices'][0]['message']['content'] ?? '';
-                
+
                 $usage = $data['usage'] ?? [];
                 $promptTokens = $usage['prompt_tokens'] ?? 0;
                 $completionTokens = $usage['completion_tokens'] ?? 0;
                 $totalTokens = $usage['total_tokens'] ?? ($promptTokens + $completionTokens);
                 $cost = 0.00015;
-                
+
                 return ExecutionResultDTO::success(
                     $text,
                     $data,
@@ -92,7 +92,7 @@ class OpenAiDriver implements ProviderDriverInterface
 
             return ExecutionResultDTO::failure(
                 $errorCode,
-                $errorMessage,
+                'AI provider request failed.',
                 $latency,
                 'Driver',
                 'OpenAI'
@@ -101,7 +101,7 @@ class OpenAiDriver implements ProviderDriverInterface
             $latency = (int) ((microtime(true) - $startTime) * 1000);
             return ExecutionResultDTO::failure(
                 AiErrorCode::AI_DRIVER_NETWORK_ERROR->value,
-                $e->getMessage(),
+                'AI provider transport failed.',
                 $latency,
                 'Driver',
                 'System'
@@ -115,10 +115,12 @@ class OpenAiDriver implements ProviderDriverInterface
         string  $apiKey,
         ?string $baseUrl = null
     ): \Generator {
-        $model = $options['model_id'] ?? $options['model'] ?? 'gpt-4o-mini';
-        $endpoint = ($baseUrl ?: "https://api.openai.com/v1") . "/chat/completions";
+        try {
 
-        $response = Http::withHeaders([
+        $model = $options['model_id'] ?? $options['model'] ?? 'gpt-4o-mini';
+        $endpoint = ProviderHttp::base('openai',$baseUrl) . "/chat/completions";
+
+        $response = app(ProviderHttp::class)->client('openai',$baseUrl)->withHeaders([
             'Authorization' => "Bearer {$apiKey}",
             'Content-Type' => 'application/json',
         ])->send('POST', $endpoint, [
@@ -136,15 +138,21 @@ class OpenAiDriver implements ProviderDriverInterface
         while (!$body->eof()) {
             yield $body->read(1024);
         }
+
+        } catch (\Throwable $e) { throw new \RuntimeException('AI provider stream failed.'); }
     }
 
     public function healthCheck(string $apiKey, ?string $baseUrl = null): bool
     {
-        $endpoint = ($baseUrl ?: "https://api.openai.com/v1") . "/models";
-        $response = Http::withHeaders([
+        try {
+
+        $endpoint = ProviderHttp::base('openai',$baseUrl) . "/models";
+        $response = app(ProviderHttp::class)->client('openai',$baseUrl)->withHeaders([
             'Authorization' => "Bearer {$apiKey}",
         ])->get($endpoint);
-        
+
         return $response->successful();
+
+        } catch (\Throwable $e) { return false; }
     }
 }

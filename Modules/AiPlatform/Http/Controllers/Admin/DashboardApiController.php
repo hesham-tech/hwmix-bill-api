@@ -6,6 +6,8 @@ use Illuminate\Routing\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Modules\AiPlatform\Services\AiAdminScope;
+use Modules\AiPlatform\Http\Resources\{AiAccountResource,AiProviderResource};
+use Modules\AiPlatform\Services\AiPromptWriter;
 use Modules\AiPlatform\Http\Requests\Admin\{AiModelRequest, AiAccountRequest, AiAgentRequest, AiPromptRequest};
 use Modules\AiPlatform\Models\AiProvider;
 use Modules\AiPlatform\Models\AiProviderAccount;
@@ -50,7 +52,7 @@ class DashboardApiController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $providers,
+            'data'    => AiProviderResource::collection($providers)->resolve($request),
         ]);
     }
 
@@ -74,7 +76,7 @@ class DashboardApiController extends Controller
     public function prompts(Request $request): JsonResponse
     {
         $companyId = AiAdminScope::company($request);
-        $prompts   = AiPrompt::where('company_id', $companyId)->orWhereNull('company_id')->get();
+        $prompts   = AiPrompt::with('currentArabicVersion')->where('company_id', $companyId)->orWhereNull('company_id')->get();
 
         return response()->json([
             'success' => true,
@@ -189,7 +191,7 @@ class DashboardApiController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $accounts,
+            'data'    => AiAccountResource::collection($accounts)->resolve($request),
         ]);
     }
 
@@ -224,7 +226,7 @@ class DashboardApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'تم إضافة حساب المزود والمفتاح بنجاح',
-            'data'    => $account,
+            'data'    => (new AiAccountResource($account))->resolve($request),
         ], 201);
     }
 
@@ -255,7 +257,7 @@ class DashboardApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'تم تحديث حساب المزود بنجاح',
-            'data'    => $account,
+            'data'    => (new AiAccountResource($account))->resolve($request),
         ]);
     }
 
@@ -287,7 +289,7 @@ class DashboardApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'تم تغيير حالة حساب المزود بنجاح',
-            'data'    => $account,
+            'data'    => (new AiAccountResource($account))->resolve($request),
         ]);
     }
 
@@ -296,6 +298,7 @@ class DashboardApiController extends Controller
     public function storeAgent(AiAgentRequest $request): JsonResponse
     {
         $companyId = AiAdminScope::company($request);
+        \Modules\AiPlatform\Services\AiAdminSchema::agents();
         $request->validated();
 
         $label = $request->input('label') ?? $request->input('name') ?? $request->input('key');
@@ -321,11 +324,12 @@ class DashboardApiController extends Controller
     public function updateAgent(AiAgentRequest $request, $id): JsonResponse
     {
         $companyId = AiAdminScope::company($request);
+        \Modules\AiPlatform\Services\AiAdminSchema::agents();
         $agent     = AiAdminScope::record(AiAgent::where('company_id', $companyId), $id);
 
         $data = $request->only(['key', 'description', 'system_prompt', 'preferred_capability', 'is_active']);
         if ($request->has('label') || $request->has('name')) {
-            $data['label'] = $request->input('label') ?? $request->input('name');
+            $data['label'] = $request->input('label') ?? $request->input('name') ?? $agent->key;
         }
 
         $agent->update($data);
@@ -370,26 +374,7 @@ class DashboardApiController extends Controller
         $companyId = AiAdminScope::accountOrPrompt($request);
         $validated = $request->validated();
 
-        $prompt = AiPrompt::create([
-            'company_id'     => $companyId,
-            'key'            => $validated['key'],
-            'title'          => $validated['title'],
-            'description'    => $validated['description'] ?? null,
-            'capability_key' => $validated['capability_key'] ?? 'text.generate',
-            'is_active'      => true,
-        ]);
-
-        // إضافة نسخة الـ Prompt الأولى
-        \Illuminate\Support\Facades\DB::table('ai_prompt_versions')->insert([
-            'ai_prompt_id' => $prompt->id,
-            'company_id'   => $companyId,
-            'version'      => 1,
-            'locale'       => 'ar',
-            'template'     => $validated['template'],
-            'notes'        => 'الإصدار الأول',
-            'is_active'    => true,
-            'created_at'   => now(),
-        ]);
+        $prompt = app(AiPromptWriter::class)->save($companyId,$validated);
 
         return response()->json([
             'success' => true,
@@ -401,28 +386,7 @@ class DashboardApiController extends Controller
     public function updatePrompt(AiPromptRequest $request, $id): JsonResponse
     {
         $companyId = AiAdminScope::accountOrPrompt($request);
-        $prompt    = AiAdminScope::record(AiPrompt::where('company_id', $companyId), $id);
-
-        $validated = $request->validated();
-
-        $prompt->update($validated);
-
-        if (!empty($validated['template'])) {
-            $latestVersion = \Illuminate\Support\Facades\DB::table('ai_prompt_versions')
-                ->where('ai_prompt_id', $prompt->id)
-                ->max('version') ?? 0;
-
-            \Illuminate\Support\Facades\DB::table('ai_prompt_versions')->insert([
-                'ai_prompt_id' => $prompt->id,
-                'company_id'   => $prompt->company_id,
-                'version'      => $latestVersion + 1,
-                'locale'       => 'ar',
-                'template'     => $validated['template'],
-                'notes'        => 'تحديث جديد',
-                'is_active'    => true,
-                'created_at'   => now(),
-            ]);
-        }
+        $prompt = app(AiPromptWriter::class)->save($companyId,$request->validated(),$id);
 
         return response()->json([
             'success' => true,
