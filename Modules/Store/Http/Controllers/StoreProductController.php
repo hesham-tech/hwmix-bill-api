@@ -4,7 +4,10 @@ namespace Modules\Store\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Auth;
+use Modules\Store\Http\Requests\StoreStockRequest;
 use Modules\Store\Services\StoreProductQueryService;
+use Modules\Store\Services\StoreStockRequestService;
 use Modules\Store\Services\StoreCatalogFilters;
 use Modules\Store\Transformers\StoreProductResource;
 use Modules\Store\Transformers\StoreProductDetailResource;
@@ -95,5 +98,21 @@ class StoreProductController extends Controller
             'success' => true,
             'data' => $brands
         ]);
+    }
+
+    public function requestStock(StoreStockRequest $request, int $id, StoreStockRequestService $stockRequests)
+    {
+        $result = $stockRequests->submit(
+            $id,
+            $request->validated(),
+            Auth::guard('sanctum')->user(),
+            $request->ip()
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'تم تسجيل طلب توفير المنتج، وسيتم إخطار البائع.',
+            'data' => $result,
+        ], 201);
     }
 }

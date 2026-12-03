@@ -63,7 +63,8 @@ Route::prefix('store')->group(function() {
         Route::post('/wishlist/toggle', [StoreWishlistController::class, 'toggle']);
     });
 
-    // Orders (Mixed: Guest & Auth)
+    // Orders & Stock Requests (Mixed: Guest & Auth)
+    Route::post('/products/{id}/stock-request', [StoreProductController::class, 'requestStock'])->whereNumber('id')->middleware('throttle:10,1');
     Route::post('/cart/validate',[StoreProductController::class,'validateCart'])->middleware('throttle:30,1');
     Route::get('/orders', [StoreOrderController::class, 'index'])->middleware('auth:sanctum');
     Route::post('/checkout/quote', [StoreOrderController::class, 'quote'])->middleware('throttle:30,1');
