@@ -41,6 +41,7 @@ on:
       - 'routes/error_reports.php'
       - 'routes/api.php'
       - 'database/migrations/2026_12_03_000001_add_ai_admin_content_fields.php'
+      - 'database/migrations/2026_12_04_000001_add_private_import_execution_ledger.php'
       - 'app/Http/Controllers/AuthController.php'
       - 'app/Http/Requests/Auth/**'
       - 'database/migrations/2026_12_02_000002_invalidate_legacy_recovery_codes.php'
@@ -110,6 +111,7 @@ jobs:
           tests/Unit/ShippingFinancialsTest.php
           tests/Unit/StoreCatalogFiltersTest.php
           tests/Unit/ExportDownloadAuthorizationTest.php
+          tests/Unit/ImportExecutionTest.php
           tests/Unit/SystemBackupAuthorizationTest.php
           tests/Unit/AiAdministrationAuthorizationTest.php
           tests/Unit/ActivityLogAuthorizationTest.php

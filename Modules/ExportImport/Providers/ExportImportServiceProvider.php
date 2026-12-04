@@ -22,7 +22,7 @@ class ExportImportServiceProvider extends ModuleServiceProvider
      *
      * @var string[]
      */
-    // protected array $commands = [];
+    protected array $commands = [\Modules\ExportImport\Console\Commands\MaintainJobFiles::class];
 
     /**
      * Provider classes to register.

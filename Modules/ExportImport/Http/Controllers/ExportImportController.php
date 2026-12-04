@@ -12,9 +12,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Modules\ExportImport\Models\ExportImportJob;
 use Modules\ExportImport\Http\Resources\ExportImportJobResource;
-use Modules\ExportImport\Jobs\QueuedExportJob;
-use Modules\ExportImport\Jobs\QueuedImportJob;
+use Modules\ExportImport\Jobs\PrivateExportJob;
+use Modules\ExportImport\Jobs\PrivateImportJob;
 use Modules\ExportImport\Services\ExportBranchContext;
+use Modules\ExportImport\Services\{JobFiles, ImportSummary};
 
 class ExportImportController extends Controller
 {
@@ -24,12 +25,25 @@ class ExportImportController extends Controller
     public function index(Request $request): JsonResponse
     {
         try {
+            $user = Auth::user();
+            $company = (int) $user->active_company_id;
+            abort_unless($company > 0, 404);
+            setPermissionsTeamId($company);
+            $user->unsetRelation('permissions')->unsetRelation('roles');
+            $super = $user->checkPermissionTo(perm_key('admin.super'));
+            abort_unless($super || DB::table('company_user')->where('user_id', $user->id)
+                ->where('company_id', $company)->where('status', 'active')->exists(), 404);
             // التحقق من الصلاحية الافتراضية
-            if (!Auth::user()->hasPermissionTo(perm_key('products.export')) && !Auth::user()->hasPermissionTo(perm_key('admin.super'))) {
+            $canExport = $super || $user->checkPermissionTo(perm_key('products.export'));
+            $canImport = $super || $user->checkPermissionTo(perm_key('products.import'));
+            if (!$canExport && !$canImport) {
                 return api_forbidden('غير مصرح لك باستعراض سجلات التصدير والاستيراد.');
             }
 
-            $jobs = ExportImportJob::orderBy('id', 'desc')->paginate(15);
+            $jobs = ExportImportJob::withoutGlobalScope('company_filter')->where('company_id', $company)
+                ->where('model_type', 'products')->whereNotNull('branch_id')
+                ->whereIn('type', array_keys(array_filter(['export' => $canExport, 'import' => $canImport])))
+                ->orderBy('id', 'desc')->paginate(15);
             return api_success(ExportImportJobResource::collection($jobs), 'تم جلب سجلات التصدير والاستيراد بنجاح');
         } catch (\Throwable $e) {
             return api_exception($e);
@@ -42,7 +56,7 @@ class ExportImportController extends Controller
     public function show($id): JsonResponse
     {
         try {
-            $job = ExportImportJob::findOrFail($id);
+            $job = $this->authorizedJob($id);
             return api_success(new ExportImportJobResource($job), 'تم جلب تفاصيل المهمة بنجاح');
         } catch (\Throwable $e) {
             return api_exception($e);
@@ -55,7 +69,7 @@ class ExportImportController extends Controller
     public function export(Request $request): JsonResponse
     {
         $request->validate([
-            'model_type' => 'required|string|in:products,invoices,customers'
+            'model_type' => 'required|string|in:products'
         ]);
 
         try {
@@ -77,10 +91,11 @@ class ExportImportController extends Controller
                 'company_id' => $context['company_id'],
                 'branch_id' => $context['branch_id'],
                 'created_by' => Auth::id(),
+                'file_disk' => 'local',
             ]);
 
             // إطلاق المهمة بالخلفية
-            QueuedExportJob::dispatch($job->id);
+            PrivateExportJob::dispatch($job->id);
 
             return api_success(new ExportImportJobResource($job), 'تم جدولة عملية التصدير بالخلفية بنجاح.', 202);
         } catch (\Throwable $e) {
@@ -98,8 +113,11 @@ class ExportImportController extends Controller
             'file' => 'required|file|mimes:csv,txt|max:10240' // الحد الأقصى 10 ميجا
         ]);
 
+        $path = null;
+        $job = null;
         try {
             $modelType = $request->model_type;
+            $context = ExportBranchContext::resolve(Auth::user(), $request);
 
             // التحقق من الصلاحيات
             if ($modelType === 'products' && !Auth::user()->hasPermissionTo(perm_key('products.import')) && !Auth::user()->hasPermissionTo(perm_key('admin.super'))) {
@@ -107,7 +125,9 @@ class ExportImportController extends Controller
             }
 
             // رفع وحفظ الملف مؤقتاً في القرص
-            $path = $request->file('file')->store('imports/' . Auth::user()->active_company_id, 'public');
+            $path = $request->file('file')->store('imports/' . $context['company_id'], 'local');
+            if (!$path) throw new \RuntimeException('Import storage failed');
+            $fingerprint = JobFiles::hash('local', $path);
 
             // إنشاء سجل المهمة بالـ DB
             $job = ExportImportJob::create([
@@ -116,16 +136,21 @@ class ExportImportController extends Controller
                 'status' => 'pending',
                 'progress' => 0,
                 'file_path' => $path,
-                'company_id' => Auth::user()->active_company_id,
-                'branch_id' => Auth::user()->active_branch_id ?? null,
+                'file_disk' => 'local',
+                'input_sha256' => $fingerprint,
+                'company_id' => $context['company_id'],
+                'branch_id' => $context['branch_id'],
                 'created_by' => Auth::id(),
             ]);
 
             // إطلاق المهمة بالخلفية
-            QueuedImportJob::dispatch($job->id);
+            PrivateImportJob::dispatch($job->id);
 
             return api_success(new ExportImportJobResource($job), 'تم رفع الملف وجدولة عملية الاستيراد بالخلفية بنجاح.', 202);
         } catch (\Throwable $e) {
+            // If the DB record exists, a queue may already have accepted the job.
+            // Keep its private source for safe retry; only remove unreferenced uploads.
+            if ($path && !$job) { try { Storage::disk('local')->delete($path); } catch (\Throwable) {} }
             return api_exception($e);
         }
     }
@@ -164,7 +189,7 @@ class ExportImportController extends Controller
             && ($isSuper || $user->checkPermissionTo(perm_key('products.export'))), 403);
 
         abort_unless($job->status === 'completed' && $job->file_path, 404);
-        $disk = Storage::disk('public');
+        try { $disk = Storage::disk(JobFiles::disk($job)); } catch (\RuntimeException) { abort(404); }
         abort_unless($disk->exists($job->file_path), 404);
 
         // Expected 401/403/404 errors must not become a 500 containing exception details.
@@ -172,5 +197,44 @@ class ExportImportController extends Controller
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    /** Status and row details use the same trusted company and branch boundaries as downloads. */
+    private function authorizedJob($id): ExportImportJob
+    {
+        $user = Auth::user();
+        abort_unless($user, 401);
+        $company = (int) $user->active_company_id;
+        abort_unless($company > 0, 404);
+        setPermissionsTeamId($company);
+        $user->unsetRelation('permissions')->unsetRelation('roles');
+        $super = $user->checkPermissionTo(perm_key('admin.super'));
+        abort_unless($super || DB::table('company_user')->where('user_id', $user->id)
+            ->where('company_id', $company)->where('status', 'active')->exists(), 404);
+        $job = ExportImportJob::withoutGlobalScope('company_filter')->where('company_id', $company)->find($id);
+        abort_unless($job && $job->branch_id && DB::table('branches')->where('id', $job->branch_id)
+            ->where('company_id', $company)->whereNull('deleted_at')->exists(), 404);
+        $permission = $job->type === 'import' ? 'products.import' : 'products.export';
+        abort_unless($job->model_type === 'products' && ($super || $user->checkPermissionTo(perm_key($permission))), 403);
+        return $job;
+    }
+
+    public function errors($id)
+    {
+        $job = $this->authorizedJob($id);
+        abort_unless($job->type === 'import' && $job->input_sha256, 404);
+        abort_unless($job->updated_at && $job->updated_at->gte(now()->subDays(30)), 404);
+        return response()->streamDownload(function () use ($job) {
+            $stream = fopen('php://output', 'wb');
+            fwrite($stream, "\xEF\xBB\xBF");
+            fputcsv($stream, ['record', 'reason'], ',', '"', '');
+            DB::table('import_row_results')->where('job_id', $job->id)->where('status', 'failed')
+                ->orderBy('id')->chunkById(100, function ($rows) use ($stream) {
+                    foreach ($rows as $row) fputcsv($stream, [$row->row_number,
+                        ImportSummary::REASONS[$row->error_code] ?? 'تعذرت معالجة السجل.'], ',', '"', '');
+                });
+            fclose($stream);
+        }, 'import_errors_'.$job->id.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8',
+            'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }
 }
