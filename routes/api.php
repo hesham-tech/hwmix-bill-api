@@ -60,7 +60,6 @@ Route::middleware('throttle:auth')->group(function () {
 });
 Route::get('public/plans', [PlanController::class, 'publicPlans']);
 Route::get('public/company', [CompanyController::class, 'publicCompany']);
-Route::post('error-reports', [ErrorReportController::class, 'store']);
 Route::get('media/view/{path}', [ImageController::class, 'serve'])->where('path', '.*')->name('media.serve');
 
 Route::middleware(['auth:sanctum', 'scope_company', 'branch_context', 'throttle:api'])->group(function () {
@@ -79,6 +78,7 @@ Route::middleware(['auth:sanctum', 'scope_company', 'branch_context', 'throttle:
     // Error Reporting Management
     Route::controller(ErrorReportController::class)->group(function () {
         Route::get('error-reports', 'index');
+        Route::get('error-reports/{id}/screenshot', 'screenshot')->whereNumber('id');
         Route::patch('error-reports/{errorReport}', 'update');
     });
 

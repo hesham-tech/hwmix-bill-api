@@ -29,6 +29,17 @@ on:
       - 'app/Services/RequestIdempotency.php'
       - 'app/Actions/Auth/**'
       - 'app/Services/PasswordRecovery.php'
+      - 'app/Support/SensitiveData.php'
+      - 'app/Support/SafeDiagnostics.php'
+      - 'app/Support/ErrorReportPolicy.php'
+      - 'app/Helpers/response_helpers.php'
+      - 'app/Http/Controllers/Api/ErrorReportController.php'
+      - 'app/Http/Middleware/LimitErrorReports.php'
+      - 'app/Http/Requests/StoreErrorReportRequest.php'
+      - 'app/Services/ErrorReportScreenshot.php'
+      - 'app/Models/ErrorReport.php'
+      - 'routes/error_reports.php'
+      - 'routes/api.php'
       - 'database/migrations/2026_12_03_000001_add_ai_admin_content_fields.php'
       - 'app/Http/Controllers/AuthController.php'
       - 'app/Http/Requests/Auth/**'
@@ -111,6 +122,8 @@ jobs:
           tests/Unit/PasswordRecoveryProcessTest.php
           tests/Unit/AiHardeningTest.php
           tests/Unit/AiProviderTransportTest.php
+          tests/Unit/ErrorDiagnosticsTest.php
+          tests/Unit/ErrorReportIntakeTest.php
 
       - name: Check staging deployment scripts
         run: |

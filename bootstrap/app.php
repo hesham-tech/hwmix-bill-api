@@ -16,11 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 ->prefix('api/v1')
                 ->group(base_path('routes/api.php'));
 
-            Route::middleware('api')
-                ->prefix('api')
-                ->group(function () {
-                    Route::post('error-reports', [\App\Http\Controllers\Api\ErrorReportController::class, 'store']);
-                });
+            Route::middleware('api')->group(base_path('routes/error_reports.php'));
         },
     )
     ->withBroadcasting(
@@ -28,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ['prefix' => 'api', 'middleware' => ['api', 'auth:sanctum']],
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->prependToPriorityList(\App\Http\Middleware\IdempotencyMiddleware::class, \App\Http\Middleware\LimitErrorReports::class);
         $middleware->prepend(\App\Http\Middleware\ApiVersionFallbackMiddleware::class);
         $middleware->alias([
             'role' => \Spatie\Permission\Middleware\RoleMiddleware::class,

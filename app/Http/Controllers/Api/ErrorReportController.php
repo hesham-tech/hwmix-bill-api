@@ -31,134 +31,43 @@ class ErrorReportController extends Controller
     /**
      * Store a new error report.
      */
-    public function store(Request $request)
+    public function store(\App\Http\Requests\StoreErrorReportRequest $request)
     {
-        try {
-            Log::info('Incoming Error Report:', $request->all());
-
-            // Robust payload handling
-            $payload = $request->input('payload');
-            if (is_string($payload)) {
-                $decoded = json_decode($payload, true);
-                if (json_last_error() === JSON_ERROR_NONE) {
-                    $payload = $decoded;
-                } else {
-                    Log::warning('Failed to decode error report payload JSON:', ['raw' => $payload]);
-                    $payload = ['raw_text' => $payload];
-                }
-            }
-
-            $validated = $request->validate([
-                'message' => 'required|string',
-                'type' => 'nullable|string',
-                'stack_trace' => 'nullable|string',
-                'url' => 'nullable|string',
-                'browser' => 'nullable|string',
-                'os' => 'nullable|string',
-                'user_notes' => 'nullable|string',
-                'severity' => 'nullable|string',
-                'screenshot' => 'nullable|image|max:10240', // Increased to 10MB just in case
+        $validated=$request->validated();$reference=\App\Support\SafeDiagnostics::id($request);$marker=null;
+        $screenshots=app(\App\Services\ErrorReportScreenshot::class);
+        try{
+            $user=Auth::guard('sanctum')->user();
+            if($request->hasFile('screenshot'))$marker=$screenshots->store($request->file('screenshot'));
+            $id=\Illuminate\Support\Facades\DB::table('error_reports')->insertGetId([
+                'user_id'=>$user?->id,'company_id'=>$user?->active_company_id,'branch_id'=>null,
+                'type'=>$validated['type']??'error','message'=>\App\Support\SensitiveData::text($validated['message'],8000),
+                'stack_trace'=>isset($validated['stack_trace'])?\App\Support\SensitiveData::text($validated['stack_trace'],40000):null,
+                'url'=>\App\Support\SensitiveData::url($validated['url']??null),'browser'=>isset($validated['browser'])?\App\Support\SensitiveData::text($validated['browser'],240):null,
+                'os'=>isset($validated['os'])?\App\Support\SensitiveData::text($validated['os'],240):null,
+                'user_notes'=>isset($validated['user_notes'])?\App\Support\SensitiveData::text($validated['user_notes'],8000):null,
+                'payload'=>isset($validated['payload'])?json_encode($validated['payload'],JSON_THROW_ON_ERROR):null,
+                'severity'=>$validated['severity']??'medium','screenshot_url'=>$marker,'status'=>'pending','created_at'=>now(),'updated_at'=>now(),
             ]);
-
-            $screenshotUrl = null;
-            if ($request->hasFile('screenshot')) {
-                try {
-                    $file = $request->file('screenshot');
-                    $filename = 'report_' . time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
-                    $path = $file->storeAs('error_reports', $filename, 'public');
-                    $screenshotUrl = '/storage/' . $path;
-                    Log::info('Screenshot saved at: ' . $screenshotUrl);
-                } catch (\Exception $e) {
-                    Log::error('Failed to save report screenshot: ' . $e->getMessage());
-                    // Don't fail the whole report if only screenshot fails
-                }
-            }
-
-            // محاولة جلب المستخدم الحالي بشكل اختياري عبر Sanctum
-            $user = Auth::guard('sanctum')->user();
-            $userId = $user ? $user->id : null;
-            $companyId = $user ? $user->active_company_id : null;
-
-            // 1. Append to physical error.log file FIRST to ensure logs are captured even if DB table is missing
-            try {
-                $logPath = base_path('error.log');
-                $timestamp = date('Y-m-d H:i:s');
-                $userName = $user ? ($user->name ?? $user->username ?? 'User') : 'Guest';
-                $reportType = $validated['type'] ?? 'error';
-                $reportMsg = $validated['message'] ?? 'No message';
-                $reportSeverity = $validated['severity'] ?? 'medium';
-                $reportBrowser = $validated['browser'] ?? 'Unknown';
-                $reportOs = $validated['os'] ?? 'Unknown';
-                $reportUrl = $validated['url'] ?? 'No URL';
-                $reportNotes = $validated['user_notes'] ?? null;
-                $reportTrace = $validated['stack_trace'] ?? null;
-
-                $logMessage = "[$timestamp] " . strtoupper($reportType) . ": " . $reportMsg . PHP_EOL;
-                $logMessage .= "Severity: " . strtoupper($reportSeverity) . " | Browser: " . $reportBrowser . " | OS: " . $reportOs . PHP_EOL;
-                $logMessage .= "URL: " . $reportUrl . PHP_EOL;
-                $logMessage .= "User: " . ($userId ?? 'Guest') . " ($userName)";
-
-                if ($reportNotes) {
-                    $logMessage .= " | Notes: " . $reportNotes;
-                }
-                $logMessage .= PHP_EOL;
-
-                if (!empty($payload)) {
-                    $payloadStr = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-                    $logMessage .= "Payload: " . $payloadStr . PHP_EOL;
-                }
-
-                if ($reportTrace) {
-                    $logMessage .= "Stack Trace Snippet: " . substr($reportTrace, 0, 500) . (strlen($reportTrace) > 500 ? '...' : '') . PHP_EOL;
-                }
-
-                $logMessage .= str_repeat('-', 50) . PHP_EOL;
-
-                file_put_contents($logPath, $logMessage, FILE_APPEND);
-            } catch (\Exception $e) {
-                Log::warning('Failed to append to browser error.log: ' . $e->getMessage());
-            }
-
-            // 2. Attempt DB creation (gracefully handle if table or migration is missing on production)
-            $reportId = null;
-            try {
-                $report = ErrorReport::create([
-                    'user_id' => $userId,
-                    'company_id' => $companyId,
-                    'type' => $validated['type'] ?? 'error',
-                    'message' => $validated['message'],
-                    'stack_trace' => $validated['stack_trace'] ?? null,
-                    'url' => $validated['url'] ?? null,
-                    'browser' => $validated['browser'] ?? null,
-                    'os' => $validated['os'] ?? null,
-                    'user_notes' => $validated['user_notes'] ?? null,
-                    'payload' => $payload,
-                    'severity' => $validated['severity'] ?? 'medium',
-                    'screenshot_url' => $screenshotUrl,
-                    'status' => 'pending',
-                ]);
-                $reportId = $report->id;
-            } catch (\Exception $e) {
-                Log::warning('Could not save ErrorReport to database (migration pending?): ' . $e->getMessage());
-            }
-
-            return response()->json([
-                'message' => 'تم استلام تقرير الخطأ بنجاح، شكراً لمساعدتنا في تحسين النظام.',
-                'report_id' => $reportId,
-            ], 201);
-        } catch (\Exception $e) {
-            \Log::error('Error Report Store Failure: ' . $e->getMessage(), [
-                'exception' => $e,
-                'request' => $request->all(),
-                'user_id' => Auth::id()
-            ]);
-
-            return response()->json([
-                'message' => 'حدث خطأ أثناء حفظ تقرير الخطأ.',
-                'error' => $e->getMessage(),
-                'trace' => config('app.debug') ? $e->getTraceAsString() : null,
-            ], 500);
+            if(!$id)throw new \RuntimeException('Report was not persisted.');
+        }catch(\Throwable $e){
+            try{$screenshots->remove($marker);}catch(\Throwable $cleanup){\App\Support\SafeDiagnostics::write('error_report_cleanup_failed',503,$cleanup);}
+            $status=$e instanceof \InvalidArgumentException?422:503;
+            \App\Support\SafeDiagnostics::write('error_report_store_failed',$status,$e);
+            return response()->json(['message'=>$status===422?'الصورة غير صالحة أو أكبر من الحد المسموح.':'تعذر حفظ التقرير الآن؛ حاول لاحقًا.','request_id'=>$reference],$status);
         }
+        \App\Support\SafeDiagnostics::write('error_report_saved',201);
+        return response()->json(['message'=>'تم استلام تقرير الخطأ بنجاح، شكرًا لمساعدتنا في تحسين النظام.','report_id'=>$id,'request_id'=>$reference],201);
+    }
+
+    public function screenshot(Request $request,$id)
+    {
+        if(!$request->user()?->checkPermissionTo(perm_key('admin.super')))abort(403);
+        $report=ErrorReport::findOrFail($id);
+        $path=\App\Services\ErrorReportScreenshot::path($report->getRawOriginal('screenshot_url'));
+        if(!$path||!\Illuminate\Support\Facades\Storage::disk('local')->exists($path))abort(404);
+        return \Illuminate\Support\Facades\Storage::disk('local')->response($path,'error-report-'.$report->id.'.jpg',[
+            'Content-Type'=>'image/jpeg','X-Content-Type-Options'=>'nosniff','Cache-Control'=>'private, no-store',
+        ]);
     }
 
     /**

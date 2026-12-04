@@ -127,19 +127,13 @@ if (!function_exists('api_success')) {
 if (!function_exists('api_error')) {
     function api_error(string $message = 'حدث خطأ ما', array $errors = [], int $code = 400): JsonResponse
     {
-        Log::warning("[HWNixCash API Error Response] Code: {$code} - Message: {$message}", [
-            'url' => request()?->fullUrl(),
-            'method' => request()?->method(),
-            'ip' => request()?->ip(),
-            'user_id' => auth()->id(),
-            'payload' => request()?->except(['password', 'password_confirmation']),
-            'errors' => $errors,
-        ]);
+        $requestId = \App\Support\SafeDiagnostics::write('error_response', $code);
 
         return response()->json([
             'status' => false,
-            'message' => $message,
-            'errors' => $errors,
+            'message' => $code >= 500 ? 'حدث خطأ غير متوقع في الخادم.' : \App\Support\SensitiveData::text($message),
+            'errors' => $code >= 500 ? [] : \App\Support\SensitiveData::redact($errors),
+            'request_id' => $requestId,
         ], $code);
     }
 }
@@ -150,88 +144,23 @@ if (!function_exists('api_error')) {
 if (!function_exists('api_exception')) {
     function api_exception(Throwable $e, int $code = 500, string $message = null): JsonResponse
     {
-        // التعامل مع أنواع محددة من الأخطاء
-        if ($e instanceof ValidationException) {
-            Log::warning("[HWNixCash API Validation Failed]", [
-                'url' => request()?->url(),
-                'method' => request()?->method(),
-                'ip' => request()?->ip(),
-                'user_id' => auth()->id(),
-                'payload' => \App\Support\SensitiveData::redact(request()?->all() ?? []),
-                'errors' => $e->errors(),
-            ]);
-
-            return response()->json([
-                'status'  => false,
-                'message' => 'خطأ في التحقق من البيانات',
-                'errors'  => $e->errors(),
-            ], 422);
-        } elseif ($e instanceof ModelNotFoundException) {
-            $model = class_basename($e->getModel());
-            return response()->json([
-                'status'  => false,
-                'message' => "السجل غير موجود ($model)",
-                'error'   => $e->getMessage(),
-            ], 404);
-        } elseif (
-            $e instanceof \Illuminate\Auth\Access\AuthorizationException ||
-            $e instanceof \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException ||
-            $e instanceof \Spatie\Permission\Exceptions\UnauthorizedException ||
-            $e instanceof \Spatie\Permission\Exceptions\PermissionDoesNotExist
-        ) {
-            return response()->json([
-                'status'  => false,
-                'message' => $e->getMessage() ?: 'ليس لديك صلاحية لإجراء هذه العملية.',
-                'error'   => $e->getMessage(),
-            ], 403);
-        } elseif ($e instanceof \InvalidArgumentException || $e instanceof \DomainException) {
-            return response()->json([
-                'status'  => false,
-                'message' => $e->getMessage(),
-                'error'   => $e->getMessage(),
-            ], 400);
-        } elseif ($e instanceof \Illuminate\Database\QueryException) {
-            // التعامل مع أخطاء الاستعلام وقواعد البيانات
-            $errorCode = $e->errorInfo[1] ?? null;
-            if ($errorCode === 1062) {
-                $userMessage = 'هذا السجل موجود بالفعل أو يتعارض مع بيانات مسجلة مسبقاً (قيمة مكررة).';
-                $code = 409; // Conflict
-            } else {
-                $userMessage = 'حدث خطأ في قاعدة البيانات أثناء معالجة الطلب.';
-            }
-        } else {
-            $userMessage = $message ?? (config('app.debug') ? $e->getMessage() : 'حدث خطأ غير متوقع في الخادم.');
+        $errors=[];$userMessage='حدث خطأ غير متوقع في الخادم.';
+        if($e instanceof ValidationException){$code=422;$userMessage='خطأ في التحقق من البيانات';$errors=\App\Support\SensitiveData::validationErrors($e->errors());}
+        elseif($e instanceof \Illuminate\Auth\AuthenticationException){$code=401;$userMessage='غير مصرح - يرجى تسجيل الدخول.';}
+        elseif($e instanceof ModelNotFoundException){$code=404;$userMessage='السجل غير موجود.';}
+        elseif($e instanceof \Illuminate\Auth\Access\AuthorizationException || $e instanceof \Spatie\Permission\Exceptions\UnauthorizedException || $e instanceof \Spatie\Permission\Exceptions\PermissionDoesNotExist){$code=403;$userMessage='ليس لديك صلاحية لإجراء هذه العملية.';}
+        elseif($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface){
+            $code=$e->getStatusCode();$userMessage=match($code){403=>'ليس لديك صلاحية لإجراء هذه العملية.',404=>'السجل غير موجود.',413=>'حجم الطلب أكبر من الحد المسموح.',429=>'محاولات كثيرة، يرجى الانتظار.',default=>'تعذر إكمال الطلب.'};
         }
-
-        // تجميع تفاصيل الخطأ الكاملة للتسجيل في السيرفر
-        $fullDetails = [
-            'status'    => false,
-            'message'   => $userMessage,
-            'error'     => $e->getMessage(),
-            'exception' => get_class($e),
-            'file'      => $e->getFile(),
-            'line'      => $e->getLine(),
-            'trace'     => explode("\n", $e->getTraceAsString()),
-        ];
-
-        // تسجيل التفاصيل الكاملة دائماً في الـ Log
-        Log::error('تفاصيل الخطأ:', $fullDetails);
-
-        // تصفية الرد للعميل بناءً على وضع التطوير (Debug Mode)
-        $clientResponse = [
-            'status'  => false,
-            'message' => $userMessage,
-        ];
-
-        if (config('app.debug')) {
-            $clientResponse['error'] = $e->getMessage();
-            $clientResponse['exception'] = get_class($e);
-            $clientResponse['file'] = $e->getFile();
-            $clientResponse['line'] = $e->getLine();
-            $clientResponse['trace'] = array_slice($fullDetails['trace'], 0, 10);
-        }
-
-        return response()->json($clientResponse, $code);
+        elseif($e instanceof \InvalidArgumentException || $e instanceof \DomainException){$code=400;$userMessage=\App\Support\SensitiveData::text($e->getMessage());}
+        elseif($e instanceof \Illuminate\Database\UniqueConstraintViolationException || ($e instanceof \Illuminate\Database\QueryException && (string)($e->errorInfo[1]??'')==='1062')){$code=409;$userMessage='هذا السجل موجود بالفعل أو يتعارض مع بيانات مسجلة مسبقًا.';}
+        elseif($e instanceof \Illuminate\Database\QueryException){$userMessage='حدث خطأ في قاعدة البيانات أثناء معالجة الطلب.';}
+        $requestId=\App\Support\SafeDiagnostics::write('exception_response',$code,$e);
+        $response=['status'=>false,'message'=>$userMessage,'request_id'=>$requestId];
+        if($code===422)$response['errors']=$errors;
+        $headers=['X-Request-ID'=>$requestId];
+        if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && isset($e->getHeaders()['Retry-After']))$headers['Retry-After']=$e->getHeaders()['Retry-After'];
+        return response()->json($response,$code,$headers);
     }
 }
 

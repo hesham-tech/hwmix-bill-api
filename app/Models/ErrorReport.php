@@ -38,6 +38,11 @@ class ErrorReport extends Model
         'payload' => 'array',
     ];
 
+    public function getScreenshotUrlAttribute($value): ?string
+    {
+        return \App\Services\ErrorReportScreenshot::path($value)?'/api/v1/error-reports/'.$this->id.'/screenshot':null;
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);
