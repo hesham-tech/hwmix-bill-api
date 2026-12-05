@@ -36,7 +36,7 @@ jobs:
           extensions: mbstring, xml, ctype, iconv, intl, pdo_mysql
 
       - name: Install Composer Dependencies
-        run: composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction --no-progress
+        run: composer install --no-dev --no-scripts --prefer-dist --optimize-autoloader --no-interaction --no-progress
 
       - name: Configure trusted SSH host
         env:
@@ -52,59 +52,27 @@ jobs:
         with:
           ssh-private-key: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
 
-      - name: Deploy via Rsync
+      - name: Package immutable tested backend
         run: |
-          rsync -avz --delete -e "ssh -p 65002 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=30 -o ServerAliveInterval=15" \
-          --rsync-path="mkdir -p /home/u715355537/domains/hwnix.com/public_html/bill-api/ && rsync" \
-          --exclude='.git/' \
-          --exclude='.github/' \
-          --exclude='node_modules/' \
-          --exclude='/tests/' \
-          --exclude='/Modules/*/tests/' \
-          --exclude='storage/' \
-          --exclude='public/storage' \
-          --exclude='.env' \
-          --exclude='phpunit.xml' \
-          --exclude='README.md' \
-          --exclude='*.sql' \
-          --exclude='*.log' \
-          ./ u715355537@212.107.17.234:/home/u715355537/domains/hwnix.com/public_html/bill-api/
+          tar --exclude='./.git' --exclude='./.github' --exclude='./node_modules' \
+            --exclude='./tests' --exclude='./Modules/*/tests' --exclude='./tools/testing' \
+            --exclude='./docs' --exclude='./storage' --exclude='./public/storage' \
+            --exclude='./bootstrap/cache/*.php' --exclude='./.env*' --exclude='*.pem' \
+            --exclude='*.sql' --exclude='*.log' --exclude='./graphify-out' \
+            --exclude='./phpunit*' -czf "$RUNNER_TEMP/backend-$GITHUB_SHA.tgz" .
 
-      - name: Run Post-Deployment Commands
+      - name: Upload verified artifact to private incoming directory
         run: |
-          ssh -p 65002 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=15 -o ServerAliveInterval=15 u715355537@212.107.17.234 << 'EOF'
-            set -euo pipefail
-            cd /home/u715355537/domains/hwnix.com/public_html/bill-api
-            echo "🚀 Running Database Migrations..."
-            php artisan migrate --force
-            echo "🔑 Seeding Permissions..."
-            php artisan db:seed --class=PermissionsSeeder --force
-            echo "📐 Seeding System Units..."
-            php artisan db:seed --class=SystemUnitsSeeder --force
-            echo "📦 Seeding Cash Box Types..."
-            php artisan db:seed --class=CashBoxTypeSeeder --force
-            echo "⚖️ Seeding Legal Documents..."
-            echo 'if (\DB::table("legal_documents")->count() === 0) \Artisan::call("db:seed", ["--class" => "Modules\\Legal\\database\\seeders\\LegalDatabaseSeeder", "--force" => true]);' | php artisan tinker
-            echo "🧹 Resetting and Clearing Caches..."
-            php artisan permission:cache-reset
-            php artisan cache:clear
-            php artisan config:clear
-            php artisan route:clear
-            php artisan event:clear
-            echo "📦 Rebuilding Composer Autoloader..."
-            composer dump-autoload -o
-            echo "⚡ Optimizing Application..."
-            php artisan config:cache
-            php artisan route:cache
-            echo "🔗 Enforcing Storage Link..."
-            php artisan storage:link
-            echo "🚀 Post-deployment finished successfully!"
-          EOF
+          scp -P 65002 -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
+            "$RUNNER_TEMP/backend-$GITHUB_SHA.tgz" \
+            "u715355537@212.107.17.234:/home/u715355537/apps/hwnix-bill-production/incoming/$GITHUB_SHA.tgz.part"
+          ssh -p 65002 -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
+            u715355537@212.107.17.234 \
+            "mv -T /home/u715355537/apps/hwnix-bill-production/incoming/$GITHUB_SHA.tgz.part /home/u715355537/apps/hwnix-bill-production/incoming/$GITHUB_SHA.tgz"
 
-      - name: Run Post-Deployment Health Check
+      - name: Prepare release, switch atomically and roll back on failed health
         run: |
-          echo "🔍 Running API health check..."
-          curl -f -I https://bill-api.hwnix.com/api/v1/public/plans || exit 1
-
-      - name: Deployment Complete
-        run: echo "✅ Production Deployment successful!"
+          checksum="$(sha256sum "$RUNNER_TEMP/backend-$GITHUB_SHA.tgz" | cut -d ' ' -f1)"
+          ssh -p 65002 -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o ConnectTimeout=30 -o ServerAliveInterval=15 u715355537@212.107.17.234 \
+            "python3 -u - backend production $GITHUB_SHA $checksum" < tools/deploy/atomic-release.py

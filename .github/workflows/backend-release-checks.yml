@@ -11,6 +11,9 @@ jobs:
       - name: Checkout phase
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
+      - name: Atomic release artifact and rollback safety
+        run: python3 -m unittest discover -s tools/testing -p atomic_release_test.py
+
       - name: Release activation and rollback fixtures
         run: bash tools/testing/release-switch.test.sh
 
