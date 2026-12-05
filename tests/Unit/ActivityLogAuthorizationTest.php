@@ -94,7 +94,7 @@ final class ActivityLogAuthorizationTest extends TestCase
         $excel = \Mockery::mock(\Maatwebsite\Excel\Excel::class);
         $this->app->instance('excel', $excel);
         $excel->shouldReceive('download')->andReturnUsing(function ($export, $filename) {
-            $this->exported = $export->collection()->map(fn ($row) => $export->map($row))->all();
+            $this->exported = $export->query()->get()->map(fn ($row) => $export->map($row))->all();
             return new StreamedResponse(fn () => print('synthetic-xlsx'), 200);
         });
     }
@@ -106,7 +106,9 @@ final class ActivityLogAuthorizationTest extends TestCase
         if ($authenticated) $r->headers->set('Authorization', 'Bearer fixture');
         foreach ($headers as $key => $value) $r->headers->set($key, $value);
         $r->setUserResolver(fn () => $this->app['auth']->user());
-        $this->app->instance('request', $r); $this->app['auth']->forgetGuards(); config(['app.active_branch_id' => null]);
+        $this->app->instance('request', $r);
+        \Illuminate\Pagination\Paginator::currentPageResolver(fn ($name = 'page') => (int) $r->input($name, 1));
+        $this->app['auth']->forgetGuards(); config(['app.active_branch_id' => null]);
         try { return $this->router->dispatch($r); }
         catch (AuthenticationException) { return new JsonResponse(['message' => 'Unauthenticated'], 401); }
     }
@@ -244,8 +246,70 @@ final class ActivityLogAuthorizationTest extends TestCase
         $this->assertSame(422, $this->call('/export', [], [], true, 'POST')->getStatusCode());
     }
 
+
+    private function addEvents(int $count): void
+    {
+        $template = (array) $this->db->getConnection()->table('activity_logs')->where('id', 1)->first();
+        unset($template['id']);
+        for ($offset = 0; $offset < $count; $offset += 100) {
+            $this->db->getConnection()->table('activity_logs')->insert(array_fill(0, min(100, $count - $offset), $template));
+        }
+    }
+
+    public function test_invoice_legacy_boundary_and_opt_in_pagination_preserve_every_event(): void
+    {
+        foreach (['/user/7', '/invoice/77', '/subject/logs'] as $path) {
+            foreach ([0, 101, 'invalid'] as $size) {
+                $this->assertSame(422, $this->call($path, ['subject_type' => 'App\\Models\\Invoice', 'subject_id' => 77, 'per_page' => $size])->getStatusCode());
+            }
+        }
+        $this->assertArrayNotHasKey('meta', json_decode($this->call('/invoice/77')->getContent(), true));
+        $this->addEvents(101);
+        $this->assertSame(422, $this->call('/invoice/77')->getStatusCode());
+        $seen = [];
+        for ($page = 1; $page <= 3; $page++) {
+            $response = $this->call('/invoice/77', ['page' => $page, 'per_page' => 50], ['X-Branch-Id' => 'all']);
+            $this->assertSame(200, $response->getStatusCode());
+            $body = json_decode($response->getContent(), true);
+            $this->assertSame(107, $body['total']);
+            foreach ($body['data'] as $row) $seen[] = $row['id'];
+        }
+        $this->assertCount(107, array_unique($seen));
+        $this->assertSame(array_values(array_reverse(array_unique(array_merge([1, 2, 3, 4, 7, 8], range(10, 110))))), $seen);
+    }
+
+    public function test_csv_reads_bounded_keyset_batches_and_excludes_later_inserts(): void
+    {
+        $this->addEvents(550);
+        $response = $this->call('/export', $this->range(), ['X-Branch-Id' => 'all'], true, 'POST');
+        $this->assertInstanceOf(StreamedResponse::class, $response);
+        // This matching insert occurs after the preflight cutoff, before the body starts.
+        $this->addEvents(1);
+        $db = $this->db->getConnection(); $db->enableQueryLog(); $db->flushQueryLog();
+        $csv = $this->csv($response);
+        $lines = array_values(array_filter(explode("\n", trim($csv))));
+        $this->assertCount(557, $lines); // Header + six pre-existing events + 550 added events.
+        $this->assertStringNotContainsString('FOREIGN-COMPANY-DATA', $csv);
+        $queries = array_filter($db->getQueryLog(), fn ($query) => str_contains($query['query'], 'from "activity_logs"'));
+        $this->assertCount(3, $queries);
+        foreach ($queries as $query) $this->assertStringContainsString('limit 250', $query['query']);
+        $db->disableQueryLog();
+    }
+
+    public function test_interactive_export_limit_rejects_oversized_csv_and_excel_before_body(): void
+    {
+        $this->addEvents(5000);
+        foreach (['csv', 'excel'] as $format) {
+            $response = $this->call('/export', array_merge($this->range(), ['format' => $format]), [], true, 'POST');
+            $this->assertSame(422, $response->getStatusCode());
+            $this->assertArrayHasKey('date_to', json_decode($response->getContent(), true)['errors']);
+        }
+        $this->assertSame([], $this->exported);
+    }
+
     protected function tearDown(): void
     {
+        \Illuminate\Pagination\Paginator::currentPageResolver(fn () => 1);
         Relation::morphMap([], false); $this->db->getConnection()->disconnect(); Model::clearBootedModels();
         Facade::clearResolvedInstances(); Facade::setFacadeApplication(null); \Mockery::close(); parent::tearDown();
     }

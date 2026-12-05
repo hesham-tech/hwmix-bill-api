@@ -10,6 +10,9 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 /** يقرأ سجلات النشاط من استعلام مفوض واحد ويحافظ على عقد الترقيم والكيان القديم. */
 class ActivityController extends Controller
 {
+    private const EXPORT_LIMIT = 5000;
+    private const LEGACY_INVOICE_LIMIT = 100;
+
     public function __construct(private ActivityLogReader $reader) {}
 
     private function validateFilters(Request $request, array $extra = []): ?JsonResponse
@@ -44,6 +47,7 @@ class ActivityController extends Controller
                 ->orWhere('activity_logs.ip_address', 'LIKE', $term)->orWhere('activity_logs.action', 'LIKE', $term));
         }
         $query->orderBy('activity_logs.'.$request->input('sort_by', 'created_at'), $request->input('sort_order', 'desc'));
+        if ($request->input('sort_by', 'created_at') !== 'id') $query->orderBy('activity_logs.id', $request->input('sort_order', 'desc'));
         return api_success(ActivityLogResource::collection($query->paginate($request->integer('per_page', 50))), 'تم جلب سجلات النشاط بنجاح.');
     }
 
@@ -58,7 +62,7 @@ class ActivityController extends Controller
     {
         if ($error = $this->validateFilters($request, ['subject_type' => 'required|string|max:255', 'subject_id' => 'required|integer|min:1'])) return $error;
         $rows = $this->reader->query($request)->whereIn('activity_logs.model', $this->types($request->input('subject_type')))
-            ->where('activity_logs.row_id', $request->integer('subject_id'))->orderByDesc('activity_logs.created_at')->paginate($request->integer('per_page', 50));
+            ->where('activity_logs.row_id', $request->integer('subject_id'))->orderByDesc('activity_logs.created_at')->orderByDesc('activity_logs.id')->paginate($request->integer('per_page', 50));
         return api_success(ActivityLogResource::collection($rows), 'تم جلب سجلات النشاط لهذا العنصر.');
     }
 
@@ -66,30 +70,51 @@ class ActivityController extends Controller
     {
         if ($error = $this->validateFilters($request)) return $error;
         $rows = $this->filterActor($this->reader->query($request), $userId)
-            ->orderByDesc('activity_logs.created_at')->paginate($request->integer('per_page', 50));
+            ->orderByDesc('activity_logs.created_at')->orderByDesc('activity_logs.id')->paginate($request->integer('per_page', 50));
         return api_success(ActivityLogResource::collection($rows), 'تم جلب سجلات نشاط المستخدم.');
     }
 
     public function invoiceActivities($invoiceId, Request $request): JsonResponse
     {
-        // Both checked-in Invoice models use the invoices table; support their two persisted class names.
-        $rows = $this->reader->query($request)->whereIn('activity_logs.model', array_unique(array_merge(
+        if ($error = $this->validateFilters($request)) return $error;
+        // Keep the existing small-list contract; clients opt into the standard paginated envelope.
+        $query = $this->reader->query($request)->whereIn('activity_logs.model', array_unique(array_merge(
             $this->types('App\\Models\\Invoice'), $this->types('Modules\\Sales\\Models\\Invoice'))))
-            ->where('activity_logs.row_id', $invoiceId)->orderByDesc('activity_logs.created_at')->get();
+            ->where('activity_logs.row_id', $invoiceId)->orderByDesc('activity_logs.created_at')->orderByDesc('activity_logs.id');
+        if ($request->filled('page') || $request->filled('per_page')) {
+            $rows = $query->paginate($request->integer('per_page', 50));
+        } else {
+            $rows = $query->limit(self::LEGACY_INVOICE_LIMIT + 1)->get();
+            if ($rows->count() > self::LEGACY_INVOICE_LIMIT) {
+                return new JsonResponse(['status' => false, 'message' => 'استخدم page وper_page لقراءة سجل الفاتورة على صفحات.',
+                    'errors' => ['per_page' => ['Pagination is required above 100 events.']]], 422);
+            }
+        }
         return api_success(ActivityLogResource::collection($rows), 'تم جلب سجلات نشاط الفاتورة.');
     }
 
     public function export(Request $request)
     {
         if ($error = $this->validateFilters($request, ['date_from' => 'required|date', 'date_to' => 'required|date|after_or_equal:date_from', 'format' => 'nullable|in:csv,excel'])) return $error;
-        $rows = $this->reader->query($request)->whereBetween('activity_logs.created_at', [$request->input('date_from'), $request->input('date_to')])->get();
-        if ($request->input('format', 'csv') === 'excel') {
-            return \Maatwebsite\Excel\Facades\Excel::download(new \App\Exports\ActivityLogsExport($rows), 'activity_logs.xlsx');
+        $query = $this->reader->query($request)->whereBetween('activity_logs.created_at', [$request->input('date_from'), $request->input('date_to')]);
+        // Bounded preflight before sending headers; the ID cutoff excludes later inserts.
+        $ids = (clone $query)->reorder()->orderBy('activity_logs.id')->limit(self::EXPORT_LIMIT + 1)->pluck('activity_logs.id');
+        if ($ids->count() > self::EXPORT_LIMIT) {
+            return new JsonResponse(['status' => false, 'message' => 'قلل الفترة الزمنية: الحد الأقصى للتصدير التفاعلي 5000 سجل.',
+                'errors' => ['date_to' => ['Interactive exports are limited to 5000 events.']]], 422);
         }
-        return response()->stream(function () use ($rows, $request) {
+        $query->where('activity_logs.id', '<=', $ids->max() ?? 0)->reorder()->orderBy('activity_logs.id')
+            ->select('activity_logs.id', 'activity_logs.action', 'activity_logs.description', 'activity_logs.model',
+                'activity_logs.row_id', 'activity_logs.created_at', 'activity_logs.ip_address',
+                'activity_actor.id as actor_id', 'activity_actor.nickname as actor_nickname', 'activity_actor.full_name as actor_name');
+
+        if ($request->input('format', 'csv') === 'excel') {
+            return \Maatwebsite\Excel\Facades\Excel::download(new \App\Exports\ActivityLogsExport(clone $query), 'activity_logs.xlsx');
+        }
+        return response()->stream(function () use ($query, $request) {
             $file = fopen('php://output', 'w');
             fputcsv($file, ['ID', 'User', 'Action', 'Description', 'Subject', 'Date']);
-            foreach ($rows as $row) {
+            foreach ($query->lazyById(250, 'activity_logs.id', 'id') as $row) {
                 $data = (new ActivityLogResource($row))->resolve($request);
                 fputcsv($file, [$data['id'], $data['user']['name'] ?? 'System', $data['action'], $data['description'],
                     $data['model'] ? class_basename($data['model']).' #'.$data['row_id'] : '-', $data['created_at']]);

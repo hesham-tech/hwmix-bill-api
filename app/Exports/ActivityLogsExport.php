@@ -2,24 +2,24 @@
 
 namespace App\Exports;
 
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
-class ActivityLogsExport implements FromCollection, WithHeadings, WithMapping, WithStyles
+class ActivityLogsExport implements FromQuery, WithHeadings, WithMapping, WithStyles
 {
-    protected $activities;
+    protected $query;
 
-    public function __construct($activities)
+    public function __construct($query)
     {
-        $this->activities = $activities;
+        $this->query = $query;
     }
 
-    public function collection()
+    public function query()
     {
-        return $this->activities;
+        return clone $this->query;
     }
 
     public function headings(): array
