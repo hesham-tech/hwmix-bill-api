@@ -1,0 +1,114 @@
+name: Backend release checks
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout phase
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Release activation and rollback fixtures
+        run: bash tools/testing/release-switch.test.sh
+
+      - name: Reject tracked secret material
+        run: python3 tools/security/scan_tracked_secrets.py
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+        with:
+          php-version: '8.3'
+          extensions: bcmath, ctype, dom, fileinfo, gd, iconv, intl, mbstring, pcntl, pdo_sqlite, posix, xml, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Install locked dependencies without application scripts
+        run: composer install --no-interaction --prefer-dist --no-progress --no-scripts
+
+      - name: Check PHP syntax without booting the application
+        run: find app bootstrap config routes database/migrations Modules tests -type f -name '*.php' ! -path '*/resources/*' -print0 | xargs -0 -n 1 php -d log_errors=0 -l
+
+      - name: Pure unit tests
+        run: php vendor/phpunit/phpunit/phpunit -c phpunit.pure.xml --do-not-cache-result
+
+      - name: Run isolated domain and harness tests
+        run: >-
+          php -d log_errors=0 vendor/phpunit/phpunit/phpunit
+          --no-configuration --bootstrap vendor/autoload.php --do-not-cache-result
+          tests/Unit/RevenueControllerBootstrapTest.php
+          tests/Unit/StoreCompliancePolicyTest.php
+          tests/Unit/ShippingFinancialsTest.php
+          tests/Unit/StoreCatalogFiltersTest.php
+          tests/Unit/ExportDownloadAuthorizationTest.php
+          tests/Unit/ImportExecutionTest.php
+          tests/Unit/SystemBackupAuthorizationTest.php
+          tests/Unit/AiAdministrationAuthorizationTest.php
+          tests/Unit/ActivityLogAuthorizationTest.php
+          tests/Unit/ReportAuthorizationTest.php
+          tests/Unit/InvoiceReadAuthorizationTest.php
+          tests/Unit/RequestIdempotencyTest.php
+          tests/Unit/RequestIdempotencyProcessTest.php
+          tests/Unit/IdempotencyBootstrapPriorityTest.php
+          tests/Unit/PasswordRecoveryTest.php
+          tests/Unit/PasswordRecoveryProcessTest.php
+          tests/Unit/AiHardeningTest.php
+          tests/Unit/AiProviderTransportTest.php
+          tests/Unit/ErrorDiagnosticsTest.php
+          tests/Unit/ErrorReportIntakeTest.php
+
+      - name: Check staging deployment scripts
+        run: |
+          bash -n tools/deploy/staging.sh
+          php -l tools/deploy/staging-guard.php
+
+      - name: Discovered module integration tests in the isolated application sandbox
+        run: php -d log_errors=0 vendor/phpunit/phpunit/phpunit -c phpunit.integration.xml --do-not-cache-result
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+      - name: Audit locked PHP dependencies (fail closed)
+        run: composer audit --locked --no-interaction
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm audit --audit-level=high
+
+  engine-migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      database:
+        image: mariadb:11.8.9@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
+        ports:
+          - '127.0.0.1:3307:3306'
+        options: >-
+          --health-cmd="mariadb-admin ping --protocol=tcp -h127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+        with:
+          php-version: '8.3'
+          extensions: bcmath, ctype, dom, fileinfo, gd, iconv, intl, mbstring, pcntl, pdo_mysql, pdo_sqlite, posix, xml, zip
+          tools: composer:v2
+      - run: composer install --no-scripts --no-interaction --prefer-dist --no-progress
+      - name: Verify all migrations on a fresh matching engine database
+        run: php -d log_errors=0 tools/testing/verify-engine-migrations.php 3307
+      - name: Import concurrency on owned disposable databases
+        run: php -d log_errors=0 vendor/phpunit/phpunit/phpunit --no-configuration --bootstrap vendor/autoload.php --do-not-cache-result tests/Unit/ImportMysqlProcessTest.php
+        env:
+          HWNIX_IMPORT_DISPOSABLE_MYSQL_PORT: '3307'

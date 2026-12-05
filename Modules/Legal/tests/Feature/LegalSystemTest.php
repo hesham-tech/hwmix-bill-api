@@ -304,6 +304,8 @@ class LegalSystemTest extends TestCase
     public function test_activity_logs_for_legal_actions()
     {
         $this->actingAs($this->tenantAdminA);
+        // Execute only the local DB audit job after valid users/companies have been seeded.
+        \Illuminate\Support\Facades\Queue::fake()->except([\App\Jobs\LogActivityJob::class]);
 
         // إنشاء مستند جديد
         $document = LegalDocument::create([

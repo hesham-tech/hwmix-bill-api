@@ -1,6 +1,6 @@
 <?php
 
-namespace Modules\AiPlatform\Tests\Feature;
+namespace Modules\AiPlatform\tests\Feature;
 
 use Tests\TestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;

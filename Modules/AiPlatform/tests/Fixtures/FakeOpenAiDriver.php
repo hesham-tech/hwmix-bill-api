@@ -1,6 +1,6 @@
 <?php
 
-namespace Modules\AiPlatform\Tests\Fixtures;
+namespace Modules\AiPlatform\tests\Fixtures;
 
 use Modules\AiPlatform\Contracts\Drivers\ProviderDriverInterface;
 use Modules\AiPlatform\Enums\ProviderType;

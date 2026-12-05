@@ -23,3 +23,8 @@ npm audit --package-lock-only --ignore-scripts
 التراجع يكون إلى package.json وlock وVite config متوافقة معًا ثم npm ci وبناء محلي مستقل؛ لا تخلط node_modules بين إصدارات lock. الرجوع إلى نسخ متأثرة يعيد المخاطر الموثقة، ولا يصح وصفه بأنه إصلاح أمني. لا تغيير DB أو API ولا عمل سيرفر ضمن هذه التعليمات.
 
 المراجع الرسمية: [ترقية Vite7 ومتطلبات Node](https://v7.vite.dev/guide/migration.html)، [خط متصفحات Vite5](https://github.com/vitejs/vite/blob/v5.4.11/packages/vite/src/node/constants.ts)، [Axios absolute URL advisory](https://github.com/axios/axios/security/advisories/GHSA-jr5f-v2jv-69x6)، [PostCSS previous map advisory](https://github.com/postcss/postcss/security/advisories/GHSA-fxqj-rqcc-2cmp)، [shell-quote advisory](https://github.com/ljharb/shell-quote/security/advisories/GHSA-395f-4hp3-45gv)، [Echo2.6.3](https://github.com/laravel/echo/releases/tag/v2.6.3).
+
+
+## تحديث المرحلة15 —2026-12-05
+
+راجع docs/RELEASE_SAFETY.md للحالة الحالية. في الواجهة أزيل اعتماد iconify/tools غير المستخدم، وصار onnxruntime-web1.21.0 صريحًا. يبقى تنبيهZod الحالي بقرار وصول ضيق مؤرخ ومختبر في docs/NPM_AUDIT_DECISIONS.md، ولا يصنف audit كأنه صفر. لا تمديد آلي للاستثناء ولا تجاهل لحزم كاملة. في الباك إند لا استثناءaudit، وComposer وnpm بلا تنبيهات عند الفحص النهائي.

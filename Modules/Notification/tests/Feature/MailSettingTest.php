@@ -114,6 +114,8 @@ class MailSettingTest extends TestCase
 
     public function test_dynamic_mailer_sets_reply_header_and_clears_stale_reply_configuration(): void
     {
+        // Exercise only Symfony's in-memory array transport, never SMTP.
+        \Illuminate\Support\Facades\Mail::swap(new \Illuminate\Mail\MailManager($this->app));
         $setting=new MailSetting(['id'=>98765,'mail_transport'=>'array','mail_from_address'=>'sender@example.test','mail_from_name'=>'Sender',
             'mail_reply_to_address'=>'support@example.test','mail_reply_to_name'=>'Support']);
         $mailer=\Modules\Notification\Services\DynamicMailer::getMailer($setting);

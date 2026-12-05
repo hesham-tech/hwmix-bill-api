@@ -1,7 +1,7 @@
 <?php
 // اختبارات الوحدة الخاصة بمحلل فودافون كاش ومطابقتها مع مكتبة Corpus الحقيقية.
 
-namespace Modules\HwnixCash\Tests\Unit\Parsers;
+namespace Modules\HwnixCash\tests\Unit\Parsers;
 
 use Modules\HwnixCash\Domain\Enums\ParserResultStatus;
 use Modules\HwnixCash\Domain\Enums\TransactionType;

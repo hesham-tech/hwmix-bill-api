@@ -16,10 +16,17 @@ class LineReconciliationTest extends TestCase
 
     public function test_can_reconcile_line_balance_and_record_transaction(): void
     {
-        $user = User::factory()->create(['company_id' => 1]);
+        $company = \App\Models\Company::factory()->create();
+        $user = User::factory()->create(['company_id' => $company->id]);
+        \Modules\HwnixCash\Models\HwnixCashDevice::create([
+            'company_id' => $company->id,
+            'android_id' => 'test-device-id',
+            'created_by' => $user->id,
+            'device_name' => 'Isolated reconciliation fixture',
+        ]);
 
         $line = HwnixCashLine::create([
-            'company_id' => 1,
+            'company_id' => $company->id,
             'created_by' => $user->id,
             'device_android_id' => 'test-device-id',
             'slot_index' => 0,
@@ -29,7 +36,7 @@ class LineReconciliationTest extends TestCase
         ]);
 
         $source = HwnixCashMessageSource::create([
-            'company_id' => 1,
+            'company_id' => $company->id,
             'created_by' => $user->id,
             'sender_identifier' => 'VF-Cash',
             'provider' => 'vodafone_cash',
@@ -37,7 +44,7 @@ class LineReconciliationTest extends TestCase
         ]);
 
         $account = HwnixCashFinancialAccount::create([
-            'company_id' => 1,
+            'company_id' => $company->id,
             'created_by' => $user->id,
             'line_id' => $line->id,
             'message_source_id' => $source->id,
@@ -63,7 +70,7 @@ class LineReconciliationTest extends TestCase
         ]);
 
         $this->assertDatabaseHas('hwnix_cash_wallet_transactions', [
-            'company_id' => 1,
+            'company_id' => $company->id,
             'financial_account_id' => $account->id,
             'operation_type' => 'reconciliation',
             'amount' => 500.00,

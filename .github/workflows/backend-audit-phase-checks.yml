@@ -8,65 +8,6 @@ on:
   pull_request:
     branches:
       - master
-    paths:
-      - 'app/Http/Controllers/RevenueController.php'
-      - 'Modules/Accounting/routes/api.php'
-      - 'tests/Unit/**'
-      - 'Modules/ExportImport/**'
-      - 'Modules/AiPlatform/**'
-      - 'app/Http/Controllers/ActivityController.php'
-      - 'app/Http/Controllers/LogController.php'
-      - 'app/Http/Middleware/EnsureActivityLogAccess.php'
-      - 'app/Http/Resources/ActivityLogResource.php'
-      - 'app/Http/Controllers/Reports/**'
-      - 'app/Http/Middleware/EnsureReportAccess.php'
-      - 'Modules/Sales/Http/Controllers/InvoiceController.php'
-      - 'app/Http/Controllers/InvoiceController.php'
-      - 'app/Services/InvoiceReadAccess.php'
-      - 'app/Services/PDFService.php'
-      - 'app/Http/Middleware/IdempotencyMiddleware.php'
-      - 'Modules/HwnixCash/Http/Middleware/IdempotencyMiddleware.php'
-      - 'app/Services/RequestIdempotency.php'
-      - 'app/Actions/Auth/**'
-      - 'app/Services/PasswordRecovery.php'
-      - 'app/Support/SensitiveData.php'
-      - 'app/Support/SafeDiagnostics.php'
-      - 'app/Support/ErrorReportPolicy.php'
-      - 'app/Helpers/response_helpers.php'
-      - 'app/Http/Controllers/Api/ErrorReportController.php'
-      - 'app/Http/Middleware/LimitErrorReports.php'
-      - 'app/Http/Requests/StoreErrorReportRequest.php'
-      - 'app/Services/ErrorReportScreenshot.php'
-      - 'app/Models/ErrorReport.php'
-      - 'routes/error_reports.php'
-      - 'routes/api.php'
-      - 'database/migrations/2026_12_03_000001_add_ai_admin_content_fields.php'
-      - 'database/migrations/2026_12_04_000001_add_private_import_execution_ledger.php'
-      - 'app/Http/Controllers/AuthController.php'
-      - 'app/Http/Requests/Auth/**'
-      - 'database/migrations/2026_12_02_000002_invalidate_legacy_recovery_codes.php'
-      - 'app/Support/IdempotencyFingerprint.php'
-      - 'app/Console/Commands/PruneIdempotencyResponses.php'
-      - 'config/idempotency.php'
-      - 'database/migrations/2026_12_02_000001_create_idempotency_requests_table.php'
-      - 'bootstrap/app.php'
-      - 'tests/Support/**'
-      - 'tests/Fixtures/**'
-      - 'app/Services/ActivityLogReader.php'
-      - 'app/Policies/ActivityLogPolicy.php'
-      - 'app/Support/ActivityLogData.php'
-      - 'app/Exports/ActivityLogsExport.php'
-      - 'app/Http/Controllers/Api/BackupController.php'
-      - 'app/Http/Middleware/EnsureSystemBackupAdministrator.php'
-      - 'app/Policies/SystemBackupPolicy.php'
-      - 'app/Services/BackupConfirmation.php'
-      - 'app/Models/BackupSetting.php'
-      - 'config/cors.php'
-      - 'routes/api.php'
-      - 'composer.json'
-      - 'composer.lock'
-      - '.github/workflows/backend-audit-phase-checks.yml'
-      - 'tools/deploy/**'
 
 permissions:
   contents: read
@@ -77,60 +18,7 @@ concurrency:
 
 jobs:
   isolated-checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout phase
-        uses: actions/checkout@v4
-
-      - name: Reject tracked secret material
-        run: python3 tools/security/scan_tracked_secrets.py
-
-      - name: Set up PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: bcmath, ctype, dom, fileinfo, gd, iconv, intl, mbstring, pcntl, pdo_sqlite, posix, xml, zip
-          coverage: none
-          tools: composer:v2
-
-      - name: Install locked dependencies without application scripts
-        run: composer install --no-interaction --prefer-dist --no-progress --no-scripts
-
-      - name: Check PHP syntax without booting the application
-        run: find app bootstrap config routes database/migrations Modules tests -type f -name '*.php' ! -path '*/resources/*' -print0 | xargs -0 -n 1 php -d log_errors=0 -l
-
-      - name: Run isolated bootstrap and domain tests
-        run: >-
-          php -d log_errors=0 vendor/phpunit/phpunit/phpunit
-          --no-configuration --bootstrap vendor/autoload.php --do-not-cache-result
-          tests/Unit/RevenueControllerBootstrapTest.php
-          tests/Unit/StoreMoneyAndSignatureTest.php
-          tests/Unit/StoreDeliveryGeometryTest.php
-          tests/Unit/StoreCompliancePolicyTest.php
-          tests/Unit/ShippingFinancialsTest.php
-          tests/Unit/StoreCatalogFiltersTest.php
-          tests/Unit/ExportDownloadAuthorizationTest.php
-          tests/Unit/ImportExecutionTest.php
-          tests/Unit/SystemBackupAuthorizationTest.php
-          tests/Unit/AiAdministrationAuthorizationTest.php
-          tests/Unit/ActivityLogAuthorizationTest.php
-          tests/Unit/ReportAuthorizationTest.php
-          tests/Unit/InvoiceReadAuthorizationTest.php
-          tests/Unit/RequestIdempotencyTest.php
-          tests/Unit/RequestIdempotencyProcessTest.php
-          tests/Unit/IdempotencyBootstrapPriorityTest.php
-          tests/Unit/PasswordRecoveryTest.php
-          tests/Unit/PasswordRecoveryProcessTest.php
-          tests/Unit/AiHardeningTest.php
-          tests/Unit/AiProviderTransportTest.php
-          tests/Unit/ErrorDiagnosticsTest.php
-          tests/Unit/ErrorReportIntakeTest.php
-
-      - name: Check staging deployment scripts
-        run: |
-          bash -n tools/deploy/staging.sh
-          php -l tools/deploy/staging-guard.php
+    uses: ./.github/workflows/backend-release-checks.yml
 
   deploy-staging:
     needs: isolated-checks
@@ -144,7 +32,7 @@ jobs:
       STAGING_PORT: ${{ vars.STAGING_SSH_PORT }}
     steps:
       - name: Checkout tested revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
 
@@ -157,7 +45,7 @@ jobs:
           }
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
         with:
           php-version: '8.3'
           extensions: bcmath, ctype, dom, fileinfo, gd, iconv, intl, mbstring, pcntl, pdo_mysql, posix, xml, zip
@@ -182,17 +70,17 @@ jobs:
       - name: Package and upload tested revision
         run: |
           tar --exclude='./.git' --exclude='./.github' --exclude='./node_modules' \
-            --exclude='./tests' --exclude='./docs' --exclude='./storage' \
+            --exclude='./tests' --exclude='./Modules/*/tests' --exclude='./tools/testing' --exclude='./docs' --exclude='./storage' \
             --exclude='./public/storage' --exclude='./bootstrap/cache/*.php' \
             --exclude='.env*' --exclude='*.pem' --exclude='*.sql' --exclude='*.log' \
             -czf "$RUNNER_TEMP/staging-$GITHUB_SHA.tgz" .
-          scp -i ~/.ssh/staging_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+          scp -i ~/.ssh/staging_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
             -P "$STAGING_PORT" "$RUNNER_TEMP/staging-$GITHUB_SHA.tgz" \
             "$STAGING_USER@$STAGING_HOST:/home/u715355537/apps/hwnix-bill-staging/incoming/$GITHUB_SHA.tgz"
 
       - name: Migrate, seed, optimize and activate staging
         run: |
-          ssh -i ~/.ssh/staging_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+          ssh -i ~/.ssh/staging_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
             -o ConnectTimeout=20 -p "$STAGING_PORT" "$STAGING_USER@$STAGING_HOST" \
             "bash -s -- $GITHUB_SHA" < tools/deploy/staging.sh
 

@@ -13,8 +13,8 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 use Modules\ExportImport\Models\ExportImportJob;
-use Modules\ExportImport\Jobs\QueuedExportJob;
-use Modules\ExportImport\Jobs\QueuedImportJob;
+use Modules\ExportImport\Jobs\PrivateExportJob;
+use Modules\ExportImport\Jobs\PrivateImportJob;
 
 class ExportImportTest extends TestCase
 {
@@ -22,6 +22,7 @@ class ExportImportTest extends TestCase
 
     protected User $admin;
     protected Company $company;
+    protected int $branchId;
 
     protected function setUp(): void
     {
@@ -29,6 +30,10 @@ class ExportImportTest extends TestCase
 
         $this->seed(AddPermissionsSeeder::class);
         $this->company = Company::factory()->create();
+        $this->branchId = \Illuminate\Support\Facades\DB::table('branches')->insertGetId([
+            'company_id' => $this->company->id, 'name' => 'Isolated transfer fixture',
+        ]);
+        $this->withHeader('X-Branch-Id', (string) $this->branchId);
 
         $this->admin = User::factory()->create([
             'company_id' => $this->company->id,
@@ -63,7 +68,7 @@ class ExportImportTest extends TestCase
             'status' => 'pending'
         ]);
 
-        Queue::assertPushed(QueuedExportJob::class);
+        Queue::assertPushed(PrivateExportJob::class);
     }
 
     /**
@@ -71,7 +76,7 @@ class ExportImportTest extends TestCase
      */
     public function test_queued_export_job_executes_successfully()
     {
-        Storage::fake('public');
+        Storage::fake('local');
 
         // إنشاء بعض المنتجات الوهمية للتصدير بالحقول الفعلية المتوافقة مع قاعدة البيانات
         \Illuminate\Support\Facades\DB::table('products')->insert([
@@ -105,6 +110,8 @@ class ExportImportTest extends TestCase
 
         // إنشاء سجل المهمة
         $job = ExportImportJob::create([
+            'branch_id' => $this->branchId,
+            'file_disk' => 'local',
             'type' => 'export',
             'model_type' => 'products',
             'status' => 'pending',
@@ -113,7 +120,7 @@ class ExportImportTest extends TestCase
         ]);
 
         // تشغيل الـ Job يدوياً
-        $jobInstance = new QueuedExportJob($job->id);
+        $jobInstance = new PrivateExportJob($job->id);
         $jobInstance->handle();
 
         // جلب السجل المحدث
@@ -123,8 +130,8 @@ class ExportImportTest extends TestCase
         $this->assertNotNull($updatedJob->file_path);
 
         // التحقق من وجود الملف في التخزين المزيّف ومحتوياته
-        Storage::disk('public')->assertExists($updatedJob->file_path);
-        $content = Storage::disk('public')->get($updatedJob->file_path);
+        Storage::disk('local')->assertExists($updatedJob->file_path);
+        $content = Storage::disk('local')->get($updatedJob->file_path);
 
         $this->assertStringContainsString('Product A', $content);
         $this->assertStringContainsString('Description A', $content);
@@ -136,13 +143,15 @@ class ExportImportTest extends TestCase
      */
     public function test_can_download_exported_file_securely()
     {
-        Storage::fake('public');
+        Storage::fake('local');
         $this->actingAs($this->admin);
 
         $fileName = 'exports/' . $this->company->id . '/test_export.csv';
-        Storage::disk('public')->put($fileName, 'ID,Name,Description');
+        Storage::disk('local')->put($fileName, 'ID,Name,Description');
 
         $job = ExportImportJob::create([
+            'branch_id' => $this->branchId,
+            'file_disk' => 'local',
             'type' => 'export',
             'model_type' => 'products',
             'status' => 'completed',
@@ -154,7 +163,7 @@ class ExportImportTest extends TestCase
         $response = $this->getJson("/api/v1/export-import/download/{$job->id}");
 
         $response->assertStatus(200);
-        $this->assertEquals('attachment; filename=test_export.csv', $response->headers->get('content-disposition'));
+        $this->assertEquals('attachment; filename=products_export_'.$job->id.'.csv', $response->headers->get('content-disposition'));
     }
 
     /**
@@ -162,7 +171,7 @@ class ExportImportTest extends TestCase
      */
     public function test_can_queue_import_job()
     {
-        Storage::fake('public');
+        Storage::fake('local');
         $this->actingAs($this->admin);
         Queue::fake();
 
@@ -183,9 +192,9 @@ class ExportImportTest extends TestCase
         $job = ExportImportJob::where('type', 'import')->first();
         $this->assertNotNull($job);
         $this->assertEquals('products', $job->model_type);
-        Storage::disk('public')->assertExists($job->file_path);
+        Storage::disk('local')->assertExists($job->file_path);
 
-        Queue::assertPushed(QueuedImportJob::class);
+        Queue::assertPushed(PrivateImportJob::class);
     }
 
     /**
@@ -193,24 +202,27 @@ class ExportImportTest extends TestCase
      */
     public function test_queued_import_job_executes_successfully()
     {
-        Storage::fake('public');
+        Storage::fake('local');
 
         $fileName = 'imports/' . $this->company->id . '/test_import.csv';
         // إضافة ترميز BOM
         $content = chr(0xEF) . chr(0xBB) . chr(0xBF) . "ID,الاسم,الوصف,مفعل\n1,Product Import Test,Import Test Description,نعم";
-        Storage::disk('public')->put($fileName, $content);
+        Storage::disk('local')->put($fileName, $content);
 
         $job = ExportImportJob::create([
+            'branch_id' => $this->branchId,
+            'file_disk' => 'local',
             'type' => 'import',
             'model_type' => 'products',
             'status' => 'pending',
             'file_path' => $fileName,
+            'input_sha256' => hash('sha256', $content),
             'company_id' => $this->company->id,
             'created_by' => $this->admin->id
         ]);
 
         // تشغيل الـ Job
-        $jobInstance = new QueuedImportJob($job->id);
+        $jobInstance = new PrivateImportJob($job->id);
         $jobInstance->handle();
 
         $updatedJob = $job->fresh();
